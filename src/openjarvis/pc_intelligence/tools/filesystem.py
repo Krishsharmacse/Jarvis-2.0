@@ -1,4 +1,4 @@
-"""PC Intelligence filesystem tools.
+﻿"""PC Intelligence filesystem tools.
 
 Provides natural-language filesystem operations for finding files, folders,
 searching content, and getting metadata.
@@ -18,7 +18,11 @@ from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import FilesystemSearchConfig, load_pc_intelligence_config
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.pc_intelligence.security.tool_guard import (
+    PolicyEnforcingTool,
+    allowed_roots,
+)
+from openjarvis.tools._stubs import ToolSpec
 
 
 # Default config instance
@@ -81,41 +85,30 @@ def _is_excluded(path: Path, exclusions: List[str]) -> bool:
 
 
 def _get_allowed_roots(config: FilesystemSearchConfig) -> List[Path]:
-    """Get the list of allowed root directories for search."""
-    roots = []
-    if config.allowed_search_roots:
-        for root in config.allowed_search_roots:
-            try:
-                roots.append(_resolve_path(root))
-            except Exception:
-                pass
-    if not roots:
-        # Fall back to user home directory
-        roots.append(Path.home())
+    """Return the policy-approved roots for search.
+
+    There is no home-directory fallback: an empty policy means an empty list,
+    and the calling tool reports that no roots are approved.
+    """
+    roots: List[Path] = []
+    for root in allowed_roots():
+        try:
+            roots.append(_resolve_path(root))
+        except Exception:
+            pass
     return roots
 
 
 def _get_project_roots() -> List[Path]:
-    """Get project search roots from PC Intelligence project config."""
+    """Project detection roots are the policy-approved roots.
+
+    ``project_scan_dirs`` is a hint list, not an authority: it can only narrow
+    the policy, never widen it.
+    """
     try:
-        from openjarvis.core.config import load_config
-        from openjarvis.pc_intelligence.config import load_pc_intelligence_config
-        
-        config = load_config()
-        pc_config = load_pc_intelligence_config(getattr(config, 'pc_intelligence', None))
-        project_config = pc_config.project
-        
-        roots = []
-        for root in project_config.project_scan_dirs:
-            try:
-                roots.append(_resolve_path(root))
-            except Exception:
-                pass
-        if not roots:
-            roots.append(Path.home() / "Desktop")
-        return roots
+        return [Path(root) for root in allowed_roots()]
     except Exception:
-        return [Path.home() / "Desktop"]
+        return []
 
 
 def _walk_filtered(root: Path, config: FilesystemSearchConfig, max_depth: Optional[int] = None, timeout_seconds: Optional[float] = None) -> Generator[Path, None, None]:
@@ -232,7 +225,7 @@ def _get_file_info(path: Path) -> FileInfo:
 # ============================================================================
 
 @ToolRegistry.register("find_file")
-class FindFileTool(BaseTool):
+class FindFileTool(PolicyEnforcingTool):
     """Find files by name pattern across allowed directories."""
 
     tool_id = "find_file"
@@ -278,7 +271,7 @@ class FindFileTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         pattern = params.get("pattern", "")
         if not pattern:
             return ToolResult(
@@ -355,7 +348,7 @@ class FindFileTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("find_folder")
-class FindFolderTool(BaseTool):
+class FindFolderTool(PolicyEnforcingTool):
     """Find directories by name pattern across allowed directories."""
 
     tool_id = "find_folder"
@@ -395,7 +388,7 @@ class FindFolderTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         pattern = params.get("pattern", "")
         if not pattern:
             return ToolResult(
@@ -495,7 +488,7 @@ class FindFolderTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("search_files")
-class SearchFilesTool(BaseTool):
+class SearchFilesTool(PolicyEnforcingTool):
     """Search file contents for text patterns (grep-like)."""
 
     tool_id = "search_files"
@@ -551,7 +544,7 @@ class SearchFilesTool(BaseTool):
             timeout_seconds=60.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         import re
 
         pattern = params.get("pattern", "")
@@ -676,7 +669,7 @@ class SearchFilesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("list_directory")
-class ListDirectoryTool(BaseTool):
+class ListDirectoryTool(PolicyEnforcingTool):
     """List directory contents with metadata."""
 
     tool_id = "list_directory"
@@ -727,7 +720,7 @@ class ListDirectoryTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -814,10 +807,10 @@ class ListDirectoryTool(BaseTool):
         
         for d in dirs:
             indent = "  " * d["depth"]
-            output_lines.append(f"{indent}📁 {d['name']}/ (modified: {d['modified']})")
+            output_lines.append(f"{indent}ðŸ“ {d['name']}/ (modified: {d['modified']})")
         for f in files:
             indent = "  " * f["depth"]
-            output_lines.append(f"{indent}📄 {f['name']} ({f['size']}, modified: {f['modified']})")
+            output_lines.append(f"{indent}ðŸ“„ {f['name']} ({f['size']}, modified: {f['modified']})")
 
         return ToolResult(
             tool_name="list_directory",
@@ -837,7 +830,7 @@ class ListDirectoryTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_file_metadata")
-class GetFileMetadataTool(BaseTool):
+class GetFileMetadataTool(PolicyEnforcingTool):
     """Get detailed metadata for a specific file or directory."""
 
     tool_id = "get_file_metadata"
@@ -868,7 +861,7 @@ class GetFileMetadataTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -948,7 +941,7 @@ class GetFileMetadataTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_recent_files")
-class GetRecentFilesTool(BaseTool):
+class GetRecentFilesTool(PolicyEnforcingTool):
     """Get recently modified files across allowed directories."""
 
     tool_id = "get_recent_files"
@@ -991,7 +984,7 @@ class GetRecentFilesTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         root_str = params.get("root")
         limit = params.get("limit", 20)
         max_depth = params.get("max_depth")
@@ -1056,7 +1049,7 @@ class GetRecentFilesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("find_large_files")
-class FindLargeFilesTool(BaseTool):
+class FindLargeFilesTool(PolicyEnforcingTool):
     """Find files exceeding a size threshold."""
 
     tool_id = "find_large_files"
@@ -1095,7 +1088,7 @@ class FindLargeFilesTool(BaseTool):
             timeout_seconds=60.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         root_str = params.get("root")
         min_size_mb = params.get("min_size_mb", 100)
         limit = params.get("limit", 20)
@@ -1154,7 +1147,7 @@ class FindLargeFilesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("find_duplicate_files")
-class FindDuplicateFilesTool(BaseTool):
+class FindDuplicateFilesTool(PolicyEnforcingTool):
     """Find duplicate files by content hash."""
 
     tool_id = "find_duplicate_files"
@@ -1193,7 +1186,7 @@ class FindDuplicateFilesTool(BaseTool):
             timeout_seconds=120.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         root_str = params.get("root")
         min_size_mb = params.get("min_size_mb", 1)
         max_depth = params.get("max_depth")
@@ -1271,7 +1264,7 @@ class FindDuplicateFilesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_directory_tree")
-class GetDirectoryTreeTool(BaseTool):
+class GetDirectoryTreeTool(PolicyEnforcingTool):
     """Get a tree representation of a directory structure."""
 
     tool_id = "get_directory_tree"
@@ -1314,7 +1307,7 @@ class GetDirectoryTreeTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -1368,8 +1361,8 @@ class GetDirectoryTreeTool(BaseTool):
 
             for i, entry in enumerate(filtered):
                 is_last = i == len(filtered) - 1
-                connector = "└── " if is_last else "├── "
-                new_prefix = prefix + ("    " if is_last else "│   ")
+                connector = "â””â”€â”€ " if is_last else "â”œâ”€â”€ "
+                new_prefix = prefix + ("    " if is_last else "â”‚   ")
 
                 if entry.is_dir():
                     lines.append(f"{prefix}{connector}{entry.name}/")

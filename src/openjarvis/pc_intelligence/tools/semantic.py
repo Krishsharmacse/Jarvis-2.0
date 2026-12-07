@@ -1,4 +1,4 @@
-"""PC Intelligence semantic search and indexing tools."""
+﻿"""PC Intelligence semantic search and indexing tools."""
 
 from __future__ import annotations
 
@@ -14,7 +14,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import SemanticSearchConfig, load_pc_intelligence_config
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.pc_intelligence.security.tool_guard import (
+    PolicyEnforcingTool,
+    authorize_path,
+)
+from openjarvis.tools._stubs import ToolSpec
 
 
 _DEFAULT_CONFIG = load_pc_intelligence_config()
@@ -336,7 +340,7 @@ def _chunk_text(text: str, chunk_size: int = 1000, overlap: int = 200) -> List[s
 # ============================================================================
 
 @ToolRegistry.register("semantic_search")
-class SemanticSearchTool(BaseTool):
+class SemanticSearchTool(PolicyEnforcingTool):
     """Search files by semantic meaning using vector embeddings."""
 
     tool_id = "semantic_search"
@@ -377,7 +381,7 @@ class SemanticSearchTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         query = params.get("query", "")
         if not query:
             return ToolResult(
@@ -399,7 +403,19 @@ class SemanticSearchTool(BaseTool):
             )
 
         results = index.search(query, top_k=top_k, threshold=threshold)
-        
+
+        # Re-check every hit: an index built earlier must not surface content
+        # that the current policy denies.
+        from openjarvis.pc_intelligence.security.policy import Operation
+
+        results = [
+            r
+            for r in results
+            if authorize_path(
+                Operation.READ, r.get("file_path", ""), tool="semantic_search"
+            ).allowed
+        ]
+
         # Filter by extension if requested
         if filter_ext:
             results = [r for r in results if r.get("extension", "").lower() == filter_ext.lower()]
@@ -430,7 +446,7 @@ class SemanticSearchTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("index_directory")
-class IndexDirectoryTool(BaseTool):
+class IndexDirectoryTool(PolicyEnforcingTool):
     """Index a directory for semantic search."""
 
     tool_id = "index_directory"
@@ -470,7 +486,7 @@ class IndexDirectoryTool(BaseTool):
             timeout_seconds=300.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -510,28 +526,51 @@ class IndexDirectoryTool(BaseTool):
         indexed_count = 0
         chunk_count = 0
         error_count = 0
+        denied_count = 0
+
+        from openjarvis.pc_intelligence.security.policy import Operation
+        from openjarvis.pc_intelligence.security.redaction import Redactor
+
+        redactor = Redactor()
 
         def _index_dir(current: Path, depth: int):
-            nonlocal indexed_count, chunk_count, error_count
+            nonlocal indexed_count, chunk_count, error_count, denied_count
             if depth > 10:
                 return
             try:
                 for entry in current.iterdir():
                     if entry.is_file():
-                        if entry.suffix.lower() in supported_exts:
-                            try:
-                                result = _parse_document(entry)
-                                if "error" not in result:
-                                    text = result.get("text", "")
-                                    if text.strip():
-                                        language = _detect_language(entry)
-                                        chunks = _chunk_text(text, config.document_chunk_size, config.document_chunk_overlap)
-                                        added = index.add_document(entry, chunks, language)
-                                        if added > 0:
-                                            indexed_count += 1
-                                            chunk_count += added
-                            except Exception:
-                                error_count += 1
+                        if entry.suffix.lower() not in supported_exts:
+                            continue
+                        try:
+                            size = entry.stat().st_size
+                        except OSError:
+                            error_count += 1
+                            continue
+                        decision = authorize_path(
+                            Operation.INDEX,
+                            str(entry),
+                            tool="index_directory",
+                            size_bytes=size,
+                        )
+                        if not decision.allowed:
+                            denied_count += 1
+                            continue
+                        try:
+                            result = _parse_document(entry)
+                            if "error" not in result:
+                                text = redactor.redact(
+                                    result.get("text", "")
+                                ).text
+                                if text.strip():
+                                    language = _detect_language(entry)
+                                    chunks = _chunk_text(text, config.document_chunk_size, config.document_chunk_overlap)
+                                    added = index.add_document(entry, chunks, language)
+                                    if added > 0:
+                                        indexed_count += 1
+                                        chunk_count += added
+                        except Exception:
+                            error_count += 1
                     elif entry.is_dir() and recursive:
                         _index_dir(entry, depth + 1)
             except (PermissionError, OSError):
@@ -546,6 +585,7 @@ class IndexDirectoryTool(BaseTool):
             f"Files indexed: {indexed_count}",
             f"Chunks created: {chunk_count}",
             f"Errors: {error_count}",
+            f"Denied by policy: {denied_count}",
             f"Total documents in index: {stats['document_count']}",
             f"Total chunks in index: {stats['chunk_count']}",
         ]
@@ -559,6 +599,7 @@ class IndexDirectoryTool(BaseTool):
                 "files_indexed": indexed_count,
                 "chunks_created": chunk_count,
                 "errors": error_count,
+                "denied": denied_count,
                 "total_documents": stats['document_count'],
                 "total_chunks": stats['chunk_count'],
             },
@@ -570,7 +611,7 @@ class IndexDirectoryTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_index_stats")
-class GetIndexStatsTool(BaseTool):
+class GetIndexStatsTool(PolicyEnforcingTool):
     """Get semantic index statistics."""
 
     tool_id = "get_index_stats"
@@ -589,7 +630,7 @@ class GetIndexStatsTool(BaseTool):
             timeout_seconds=10.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         index = _get_semantic_index()
         if index is None:
             return ToolResult(
@@ -622,7 +663,7 @@ class GetIndexStatsTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("rebuild_index")
-class RebuildIndexTool(BaseTool):
+class RebuildIndexTool(PolicyEnforcingTool):
     """Rebuild the semantic index from scratch."""
 
     tool_id = "rebuild_index"
@@ -646,7 +687,7 @@ class RebuildIndexTool(BaseTool):
             timeout_seconds=10.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         confirm = params.get("confirm", False)
         if not confirm:
             return ToolResult(

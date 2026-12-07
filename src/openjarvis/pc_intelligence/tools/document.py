@@ -1,4 +1,4 @@
-"""PC Intelligence document parsing and analysis tools."""
+﻿"""PC Intelligence document parsing and analysis tools."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from typing import Any, Dict, List, Optional
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import DocumentParsingConfig, load_pc_intelligence_config
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.pc_intelligence.security.tool_guard import PolicyEnforcingTool
+from openjarvis.tools._stubs import ToolSpec
 
 
 _DEFAULT_CONFIG = load_pc_intelligence_config()
@@ -34,6 +35,24 @@ def _get_doc_config() -> DocumentParsingConfig:
 
 def _resolve_path(path: str) -> Path:
     return Path(path).expanduser().resolve()
+
+
+def _sanitize_untrusted(text: str, source: str) -> tuple[str, dict]:
+    """Redact secrets, scan for injection, and delimit untrusted content."""
+    from openjarvis.pc_intelligence.security.injection import scan_untrusted
+    from openjarvis.pc_intelligence.security.redaction import Redactor
+
+    redacted = Redactor().redact(text or "")
+    scanned = scan_untrusted(redacted.text, source=source)
+    info = {
+        "redacted": len(redacted.findings),
+        "injection_findings": len(scanned.findings),
+        "injection_threat": (
+            scanned.threat_level.value if scanned.threat_level else None
+        ),
+        "clean": scanned.is_clean,
+    }
+    return scanned.envelope(), info
 
 
 def _format_size(size_bytes: int) -> str:
@@ -384,7 +403,7 @@ def _chunk_text(text: str, chunk_size: int = 1000, overlap: int = 200) -> List[s
 # ============================================================================
 
 @ToolRegistry.register("read_document")
-class ReadDocumentTool(BaseTool):
+class ReadDocumentTool(PolicyEnforcingTool):
     """Read and parse a document file (PDF, DOCX, TXT, MD, CSV, JSON, YAML, XML, Excel, source code)."""
 
     tool_id = "read_document"
@@ -432,7 +451,7 @@ class ReadDocumentTool(BaseTool):
             timeout_seconds=60.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -476,7 +495,8 @@ class ReadDocumentTool(BaseTool):
             )
 
         text = result.get("text", "")
-        
+        text, security_info = _sanitize_untrusted(text, str(path))
+
         # Truncate or chunk
         if chunk:
             chunks = _chunk_text(text, chunk_size, chunk_overlap)
@@ -498,6 +518,7 @@ class ReadDocumentTool(BaseTool):
             "size_bytes": size,
             "extension": result.get("extension", ""),
             "language": _detect_language(path),
+            "security": security_info,
         }
         if include_metadata and "metadata" in result:
             metadata["document_metadata"] = result["metadata"]
@@ -521,7 +542,7 @@ class ReadDocumentTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("search_documents")
-class SearchDocumentsTool(BaseTool):
+class SearchDocumentsTool(PolicyEnforcingTool):
     """Search within document files for text patterns."""
 
     tool_id = "search_documents"
@@ -569,7 +590,7 @@ class SearchDocumentsTool(BaseTool):
             timeout_seconds=120.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         import re
 
         pattern = params.get("pattern", "")
@@ -690,7 +711,7 @@ class SearchDocumentsTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("summarize_document")
-class SummarizeDocumentTool(BaseTool):
+class SummarizeDocumentTool(PolicyEnforcingTool):
     """Generate a summary of a document using the LLM."""
 
     tool_id = "summarize_document"
@@ -725,7 +746,7 @@ class SummarizeDocumentTool(BaseTool):
             timeout_seconds=60.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -766,6 +787,7 @@ class SummarizeDocumentTool(BaseTool):
         max_text_chars = 8000
         if len(text) > max_text_chars:
             text = text[:max_text_chars] + "..."
+        text, security_info = _sanitize_untrusted(text, str(path))
 
         # Build prompt for LLM
         focus_prompt = f" Focus on: {focus}." if focus else ""
@@ -789,6 +811,7 @@ class SummarizeDocumentTool(BaseTool):
                 "text_length": len(text),
                 "max_length": max_length,
                 "focus": focus,
+                "security": security_info,
             },
         )
 
@@ -798,7 +821,7 @@ class SummarizeDocumentTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("analyze_log_file")
-class AnalyzeLogFileTool(BaseTool):
+class AnalyzeLogFileTool(PolicyEnforcingTool):
     """Analyze log files for errors, patterns, and statistics."""
 
     tool_id = "analyze_log_file"
@@ -829,7 +852,7 @@ class AnalyzeLogFileTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         import re
 
         path_str = params.get("path", "")
@@ -921,9 +944,12 @@ class AnalyzeLogFileTool(BaseTool):
             for ip in sorted(ip_addresses)[:10]:
                 output_lines.append(f"  {ip}")
 
+        content, security_info = _sanitize_untrusted(
+            "\n".join(output_lines), str(path)
+        )
         return ToolResult(
             tool_name="analyze_log_file",
-            content="\n".join(output_lines),
+            content=content,
             success=True,
             metadata={
                 "total_lines": total_lines,
@@ -933,6 +959,7 @@ class AnalyzeLogFileTool(BaseTool):
                 "debug_count": debug_count,
                 "unique_ips": len(ip_addresses),
                 "top_errors": top_errors,
+                "security": security_info,
             },
         )
 

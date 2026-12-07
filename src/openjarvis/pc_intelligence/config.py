@@ -115,6 +115,14 @@ class SemanticSearchConfig:
     # Similarity threshold (0-1)
     similarity_threshold: float = 0.3
 
+    # Extensions the legacy indexer may parse. Mirrors document parsing and
+    # deliberately excludes .env and other credential files.
+    supported_extensions: List[str] = field(
+        default_factory=lambda: list(DocumentParsingConfig().supported_extensions)
+    )
+    document_chunk_size: int = 1000
+    document_chunk_overlap: int = 200
+
 
 @dataclass(slots=True)
 class SystemMonitoringConfig:
@@ -158,9 +166,9 @@ class SecurityPolicyConfig:
     """Configuration for the PC Intelligence policy boundary.
 
     ``allowed_roots`` is authoritative when set. When it is empty, the policy
-    falls back to ``core.SecurityConfig.allowed_dirs`` and then to
-    ``project_scan_dirs``. An empty result means *deny everything*; there is no
-    home-directory fallback.
+    falls back to ``core.SecurityConfig.allowed_dirs`` and then to explicit
+    ``extra_roots``. An empty result means *deny everything*; there is no
+    home-directory fallback and ``project_scan_dirs`` is not an authority.
     """
 
     # Explicit roots approved for PC reads/indexing (empty = derive from config)

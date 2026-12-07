@@ -1,4 +1,4 @@
-"""PC Intelligence system monitoring tools."""
+﻿"""PC Intelligence system monitoring tools."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import psutil
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import SystemMonitoringConfig, load_pc_intelligence_config
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.pc_intelligence.security.tool_guard import PolicyEnforcingTool
+from openjarvis.tools._stubs import ToolSpec
 
 
 _DEFAULT_CONFIG = load_pc_intelligence_config()
@@ -226,7 +227,7 @@ def _get_os_info() -> Dict[str, Any]:
 # ============================================================================
 
 @ToolRegistry.register("get_system_info")
-class GetSystemInfoTool(BaseTool):
+class GetSystemInfoTool(PolicyEnforcingTool):
     """Get comprehensive system information."""
 
     tool_id = "get_system_info"
@@ -257,7 +258,7 @@ class GetSystemInfoTool(BaseTool):
             timeout_seconds=10.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         include_processes = params.get("include_processes", False)
         process_limit = params.get("process_limit", 10)
 
@@ -353,7 +354,7 @@ class GetSystemInfoTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_cpu_usage")
-class GetCpuUsageTool(BaseTool):
+class GetCpuUsageTool(PolicyEnforcingTool):
     """Get current CPU usage."""
 
     tool_id = "get_cpu_usage"
@@ -381,7 +382,7 @@ class GetCpuUsageTool(BaseTool):
             timeout_seconds=5.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         interval = params.get("interval", 0.5)
         per_core = params.get("per_core", True)
 
@@ -413,7 +414,7 @@ class GetCpuUsageTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_memory_usage")
-class GetMemoryUsageTool(BaseTool):
+class GetMemoryUsageTool(PolicyEnforcingTool):
     """Get current memory usage."""
 
     tool_id = "get_memory_usage"
@@ -432,7 +433,7 @@ class GetMemoryUsageTool(BaseTool):
             timeout_seconds=5.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         mem = psutil.virtual_memory()
         swap = psutil.swap_memory()
 
@@ -470,7 +471,7 @@ class GetMemoryUsageTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_disk_usage")
-class GetDiskUsageTool(BaseTool):
+class GetDiskUsageTool(PolicyEnforcingTool):
     """Get disk usage for all partitions."""
 
     tool_id = "get_disk_usage"
@@ -494,7 +495,7 @@ class GetDiskUsageTool(BaseTool):
             timeout_seconds=5.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path")
 
         if path_str:
@@ -546,7 +547,7 @@ class GetDiskUsageTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_running_processes")
-class GetRunningProcessesTool(BaseTool):
+class GetRunningProcessesTool(PolicyEnforcingTool):
     """Get running processes sorted by CPU or memory usage."""
 
     tool_id = "get_running_processes"
@@ -578,7 +579,7 @@ class GetRunningProcessesTool(BaseTool):
             timeout_seconds=10.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         sort_by = params.get("sort_by", "cpu")
         limit = params.get("limit", 20)
         filter_name = params.get("filter_name", "").lower()
@@ -636,7 +637,7 @@ class GetRunningProcessesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_network_status")
-class GetNetworkStatusTool(BaseTool):
+class GetNetworkStatusTool(PolicyEnforcingTool):
     """Get network interface status and I/O statistics."""
 
     tool_id = "get_network_status"
@@ -655,7 +656,7 @@ class GetNetworkStatusTool(BaseTool):
             timeout_seconds=5.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         interfaces = {}
         for name, addrs in psutil.net_if_addrs().items():
             interfaces[name] = []
@@ -699,7 +700,7 @@ class GetNetworkStatusTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_battery_status")
-class GetBatteryStatusTool(BaseTool):
+class GetBatteryStatusTool(PolicyEnforcingTool):
     """Get battery status (laptops only)."""
 
     tool_id = "get_battery_status"
@@ -718,7 +719,7 @@ class GetBatteryStatusTool(BaseTool):
             timeout_seconds=5.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         battery = _get_battery_info()
         if not battery:
             return ToolResult(
@@ -748,7 +749,7 @@ class GetBatteryStatusTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("get_system_health")
-class GetSystemHealthTool(BaseTool):
+class GetSystemHealthTool(PolicyEnforcingTool):
     """Get overall system health assessment."""
 
     tool_id = "get_system_health"
@@ -767,7 +768,7 @@ class GetSystemHealthTool(BaseTool):
             timeout_seconds=10.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         cpu = psutil.cpu_percent(interval=0.5)
         mem = psutil.virtual_memory()
         disk_warnings = []
@@ -816,7 +817,7 @@ class GetSystemHealthTool(BaseTool):
         if warnings:
             output.append("\nWarnings:")
             for w in warnings:
-                output.append(f"  ⚠ {w}")
+                output.append(f"  âš  {w}")
         else:
             output.append("\nNo warnings - system is healthy.")
 

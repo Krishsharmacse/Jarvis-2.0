@@ -1,4 +1,4 @@
-"""PC Intelligence project detection and inspection tools."""
+﻿"""PC Intelligence project detection and inspection tools."""
 
 from __future__ import annotations
 
@@ -14,7 +14,11 @@ from typing import Any, Dict, List, Optional, Set
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import ProjectDetectionConfig, load_pc_intelligence_config
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.pc_intelligence.security.tool_guard import (
+    PolicyEnforcingTool,
+    allowed_roots,
+)
+from openjarvis.tools._stubs import ToolSpec
 
 
 _DEFAULT_CONFIG = load_pc_intelligence_config()
@@ -505,7 +509,7 @@ def _generate_description(project_info: ProjectInfo) -> str:
 # ============================================================================
 
 @ToolRegistry.register("detect_projects")
-class DetectProjectsTool(BaseTool):
+class DetectProjectsTool(PolicyEnforcingTool):
     """Scan directories for software projects."""
 
     tool_id = "detect_projects"
@@ -545,14 +549,17 @@ class DetectProjectsTool(BaseTool):
             timeout_seconds=60.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         root_str = params.get("root")
         max_depth = params.get("max_depth", 5)
         min_files = params.get("min_files", 3)
         include_details = params.get("include_details", False)
 
-        config = _get_project_config()
-        roots = [_resolve_path(root_str)] if root_str else [_resolve_path(d) for d in config.project_scan_dirs]
+        roots = (
+            [_resolve_path(root_str)]
+            if root_str
+            else [Path(root) for root in allowed_roots()]
+        )
 
         projects = []
 
@@ -618,7 +625,7 @@ class DetectProjectsTool(BaseTool):
         output_lines = [f"Found {len(projects)} project(s):"]
         for p in projects:
             desc = p.description if include_details else f"{p.project_type} ({', '.join(p.languages)})"
-            output_lines.append(f"  📁 {p.path} — {desc}")
+            output_lines.append(f"  ðŸ“ {p.path} â€” {desc}")
 
         return ToolResult(
             tool_name="detect_projects",
@@ -646,7 +653,7 @@ class DetectProjectsTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("inspect_project")
-class InspectProjectTool(BaseTool):
+class InspectProjectTool(PolicyEnforcingTool):
     """Deep inspection of a specific project directory."""
 
     tool_id = "inspect_project"
@@ -674,7 +681,7 @@ class InspectProjectTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -725,7 +732,7 @@ class InspectProjectTool(BaseTool):
         if info.entry_points:
             output_lines.append("Entry Points:")
             for ep in info.entry_points[:5]:
-                output_lines.append(f"  • {ep}")
+                output_lines.append(f"  â€¢ {ep}")
             output_lines.append("")
 
         if info.source_dirs:
@@ -785,7 +792,7 @@ class InspectProjectTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("analyze_dependencies")
-class AnalyzeDependenciesTool(BaseTool):
+class AnalyzeDependenciesTool(PolicyEnforcingTool):
     """Analyze project dependencies in detail."""
 
     tool_id = "analyze_dependencies"
@@ -820,7 +827,7 @@ class AnalyzeDependenciesTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -899,7 +906,7 @@ class AnalyzeDependenciesTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("identify_entry_points")
-class IdentifyEntryPointsTool(BaseTool):
+class IdentifyEntryPointsTool(PolicyEnforcingTool):
     """Identify entry points of a project."""
 
     tool_id = "identify_entry_points"
@@ -925,7 +932,7 @@ class IdentifyEntryPointsTool(BaseTool):
             timeout_seconds=15.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -955,7 +962,7 @@ class IdentifyEntryPointsTool(BaseTool):
 
         output_lines = [f"Entry points for {path.name} ({project_type}):"]
         for ep in entry_points:
-            output_lines.append(f"  • {ep}")
+            output_lines.append(f"  â€¢ {ep}")
 
         return ToolResult(
             tool_name="identify_entry_points",
@@ -970,7 +977,7 @@ class IdentifyEntryPointsTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("inspect_git_repository")
-class InspectGitRepositoryTool(BaseTool):
+class InspectGitRepositoryTool(PolicyEnforcingTool):
     """Inspect a git repository for status, branches, remotes, and history."""
 
     tool_id = "inspect_git_repository"
@@ -1005,7 +1012,7 @@ class InspectGitRepositoryTool(BaseTool):
             timeout_seconds=15.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -1101,7 +1108,7 @@ class InspectGitRepositoryTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("generate_project_summary")
-class GenerateProjectSummaryTool(BaseTool):
+class GenerateProjectSummaryTool(PolicyEnforcingTool):
     """Generate a comprehensive project summary."""
 
     tool_id = "generate_project_summary"
@@ -1132,7 +1139,7 @@ class GenerateProjectSummaryTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(
@@ -1250,7 +1257,7 @@ class GenerateProjectSummaryTool(BaseTool):
 # ============================================================================
 
 @ToolRegistry.register("explain_project_architecture")
-class ExplainProjectArchitectureTool(BaseTool):
+class ExplainProjectArchitectureTool(PolicyEnforcingTool):
     """Explain the architecture of a project based on its structure."""
 
     tool_id = "explain_project_architecture"
@@ -1277,7 +1284,7 @@ class ExplainProjectArchitectureTool(BaseTool):
             timeout_seconds=30.0,
         )
 
-    def execute(self, **params: Any) -> ToolResult:
+    def _execute(self, **params: Any) -> ToolResult:
         path_str = params.get("path", "")
         if not path_str:
             return ToolResult(

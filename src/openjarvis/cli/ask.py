@@ -1,4 +1,4 @@
-"""``jarvis ask`` — send a query to the assistant."""
+﻿"""``jarvis ask`` â€” send a query to the assistant."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ def _run_research(
     # Research mode is wired specifically to Ollama: the planner prompt
     # (gemma4:31b) and the function-call schema for search/clarify both
     # assume Ollama's /api/chat tool semantics. Using the engine returned
-    # by get_engine() here is a foot-gun — discovery can pick any
+    # by get_engine() here is a foot-gun â€” discovery can pick any
     # OpenAI-compatible engine registered on the same port as our own
     # API server. research_router.py hardcodes OllamaEngine() for the
     # same reason; mirror that here so CLI and HTTP behave identically.
@@ -126,7 +126,7 @@ def _run_research(
     logger.debug("research: embedder available=%s", embedder_available)
     if not embedder_available:
         console.print(
-            "[yellow]Ollama embedder unavailable — falling back to BM25-only "
+            "[yellow]Ollama embedder unavailable â€” falling back to BM25-only "
             "retrieval. Run `ollama pull nomic-embed-text` for hybrid scoring.[/yellow]"
         )
         embedder = None
@@ -138,7 +138,7 @@ def _run_research(
     # Two consoles by design: traces and the timing footer go to stderr
     # (so ``jarvis ask --research "..." > out.md`` still gives a clean
     # markdown file), while the rendered synthesis goes to stdout. The
-    # ``markdown.code`` theme override is the cyan-citation hack — see
+    # ``markdown.code`` theme override is the cyan-citation hack â€” see
     # ``_style_citations`` below.
     trace = Console(stderr=True, soft_wrap=True, highlight=False)
     answer_console = Console(
@@ -152,7 +152,7 @@ def _run_research(
 
         Rich's Markdown class doesn't expose any hook for styling
         arbitrary text spans, so we cheat: convert the citation tokens
-        into inline-code markdown (`[1]` → `` `[1]` ``) and override
+        into inline-code markdown (`[1]` â†’ `` `[1]` ``) and override
         the ``markdown.code`` theme entry above to colour them. Trims
         the implicit monospace background that some terminal themes
         give inline code so the result reads as text, not as code.
@@ -170,7 +170,7 @@ def _run_research(
             start = time_range.get("start") or ""
             end = time_range.get("end") or ""
             if start or end:
-                bounds = f"{start or '…'} → {end or '…'}"
+                bounds = f"{start or 'â€¦'} â†’ {end or 'â€¦'}"
                 extras.append(f"when: {bounds}")
         suffix = f" ({', '.join(extras)})" if extras else ""
         return f"'{q}'{suffix}"
@@ -180,16 +180,16 @@ def _run_research(
         if etype == "search_call":
             args = event.get("arguments", {})
             trace.print(
-                f"  [dim]↳ Searching:[/dim] "
+                f"  [dim]â†³ Searching:[/dim] "
                 f"[dim italic]{_format_search_call(args)}[/dim italic]"
             )
         elif etype == "search_result":
             n = event.get("num_hits", 0)
             label = "result" if n == 1 else "results"
-            trace.print(f"  [dim]↳ Found {n} {label}[/dim]")
+            trace.print(f"  [dim]â†³ Found {n} {label}[/dim]")
         elif etype == "clarify_call":
             q = event.get("question", "") or ""
-            trace.print(f"  [dim]↳ Clarifying:[/dim] [dim italic]{q}[/dim italic]")
+            trace.print(f"  [dim]â†³ Clarifying:[/dim] [dim italic]{q}[/dim italic]")
         # final_answer and clarify_response are handled outside the loop.
 
     agent = ResearchAgent(
@@ -249,8 +249,8 @@ def _run_research(
         engine_label = getattr(engine, "engine_id", type(engine).__name__)
         trace.print()
         trace.print(
-            f"[dim]Deep Research · {elapsed:.1f}s · "
-            f"{len(cited)} {src_word} cited · {planner_model} · {engine_label}[/dim]"
+            f"[dim]Deep Research Â· {elapsed:.1f}s Â· "
+            f"{len(cited)} {src_word} cited Â· {planner_model} Â· {engine_label}[/dim]"
         )
 
 
@@ -259,7 +259,7 @@ def _get_memory_backend(config):
 
     Returns None on failure and logs at DEBUG. Callers that *require*
     the backend (e.g. when a memory tool is being instantiated) should
-    warn loudly themselves — silent failure of an explicitly-requested
+    warn loudly themselves â€” silent failure of an explicitly-requested
     tool is the hallucination vector.
     """
     try:
@@ -345,7 +345,7 @@ def _build_tools(
 
     Emits a WARNING when a memory tool is requested but no backend is
     available, and when a channel tool is requested but no channel is
-    provided — these are the failure modes that silently cascade into
+    provided â€” these are the failure modes that silently cascade into
     hallucinated or dropped replies downstream.
     """
     from openjarvis.core.registry import ToolRegistry
@@ -365,7 +365,7 @@ def _build_tools(
                 logger.warning(
                     "Tool %r was requested but no memory backend is "
                     "available (default=%r). The tool will load but "
-                    "return no results — downstream agents may answer "
+                    "return no results â€” downstream agents may answer "
                     "without grounding.",
                     name,
                     getattr(config.memory, "default_backend", "?"),
@@ -413,6 +413,23 @@ def _build_tools(
     return tools
 
 
+def _confirm_callback(assume_yes: bool):
+    """Interactive approval unless ``--yes`` was passed.
+
+    Non-interactive stdin is treated as a denial, not an approval.
+    """
+
+    def confirm(prompt: str) -> bool:
+        if assume_yes:
+            return True
+        try:
+            return bool(click.confirm(prompt, default=False))
+        except (click.Abort, EOFError, OSError):
+            return False
+
+    return confirm
+
+
 def _run_agent(
     agent_name: str,
     query_text: str,
@@ -426,6 +443,7 @@ def _run_agent(
     capability_policy=None,
     rate_limiter=None,
     memory_files_config=None,
+    assume_yes: bool = False,
 ):
     """Instantiate and run an agent, returning the AgentResult."""
     # Import agents to trigger registration
@@ -441,8 +459,8 @@ def _run_agent(
     agent_cls = AgentRegistry.get(agent_name)
     accepts_tools = getattr(agent_cls, "accepts_tools", False)
 
-    # Build tools — local registry tools + MCP server tools from config
-    # (#461 — MCP tools were silently dropped because ask.py only used
+    # Build tools â€” local registry tools + MCP server tools from config
+    # (#461 â€” MCP tools were silently dropped because ask.py only used
     # ToolRegistry).
     tools = []
     if tool_names:
@@ -452,7 +470,7 @@ def _run_agent(
         tools = _build_tools(tool_names, config, engine, model_name)
 
     # MCP tools from config.tools.mcp.servers. Loaded regardless of
-    # tool_names — if the caller passed --tools, the loader filters MCP
+    # tool_names â€” if the caller passed --tools, the loader filters MCP
     # tools to those names; otherwise every MCP tool is included.
     from openjarvis.mcp.loader import load_mcp_tools_from_config
 
@@ -462,7 +480,7 @@ def _run_agent(
         config_dir=config._config_dir,
     )
     if mcp_tools:
-        # Dedup against registry tools by spec.name — first occurrence wins
+        # Dedup against registry tools by spec.name â€” first occurrence wins
         # so a registry tool always takes precedence over an MCP tool with
         # the same name (avoids the "two tools with the same name" footgun
         # the verdict flagged).
@@ -489,7 +507,7 @@ def _run_agent(
                 capability_policy=capability_policy,
                 agent_id=getattr(agent_cls, "agent_id", agent_name),
                 interactive=True,
-                confirm_callback=lambda prompt: True,
+                confirm_callback=_confirm_callback(assume_yes),
             )
             skill_manager = SkillManager(
                 bus,
@@ -527,7 +545,7 @@ def _run_agent(
         agent_kwargs["tools"] = tools
         agent_kwargs["max_turns"] = config.agent.max_turns
         agent_kwargs["interactive"] = True
-        agent_kwargs["confirm_callback"] = lambda prompt: True
+        agent_kwargs["confirm_callback"] = _confirm_callback(assume_yes)
         agent_kwargs["agent_id"] = agent_name
         if capability_policy is not None:
             agent_kwargs["capability_policy"] = capability_policy
@@ -572,7 +590,7 @@ def _run_agent(
         rate_limiter=rate_limiter,
         agent_id=agent_name,
     )
-    # Hold MCP transports alive for the agent's lifetime — without this
+    # Hold MCP transports alive for the agent's lifetime â€” without this
     # reference they'd be garbage-collected when this function returns
     # and the underlying HTTP connections would close mid-execution (#461
     # adversarial review caught this).
@@ -744,7 +762,7 @@ def _print_profile(
         if gpu_mem > 0:
             _row("GPU memory used", f"{gpu_mem:.2f} GB")
         if gpu_temp > 0:
-            _row("GPU temperature", f"{gpu_temp:.0f} °C")
+            _row("GPU temperature", f"{gpu_temp:.0f} Â°C")
 
     console.print()
     console.print(table)
@@ -848,6 +866,12 @@ def _print_profile(
         "Routing policy to select model (e.g. heuristic, learned). Overrides config."
     ),
 )
+@click.option(
+    "--yes",
+    "assume_yes",
+    is_flag=True,
+    help="Approve tool confirmations non-interactively (use with care).",
+)
 @click.pass_context
 def ask(
     ctx: click.Context,
@@ -868,6 +892,7 @@ def ask(
     image_paths: tuple[str, ...] = (),
     capture_screen: bool = False,
     router_policy: str | None = None,
+    assume_yes: bool = False,
 ) -> None:
     """Ask Jarvis a question."""
     quiet = (ctx.obj or {}).get("quiet", False) or output_json
@@ -975,7 +1000,7 @@ def ask(
     effective_engine_key = engine_key or config.intelligence.preferred_engine or None
     # Pass the model we intend to run so engine selection can skip an engine
     # that can't actually serve it (e.g. the cloud fallback when the local
-    # engine is down but only a non-OpenAI key is set — see #532). This is the
+    # engine is down but only a non-OpenAI key is set â€” see #532). This is the
     # -m flag or the configured default; when neither is set we leave it None
     # and a model is chosen per-engine below.
     selection_model = model_name or config.intelligence.default_model or None
@@ -984,9 +1009,9 @@ def ask(
         console.print(
             "[red bold]No inference engine available.[/red bold]\n\n"
             "Make sure an engine is running:\n"
-            "  [cyan]ollama serve[/cyan]          — start Ollama\n"
-            "  [cyan]vllm serve <model>[/cyan]    — start vLLM\n"
-            "  [cyan]llama-server -m <gguf>[/cyan] — start llama.cpp\n\n"
+            "  [cyan]ollama serve[/cyan]          â€” start Ollama\n"
+            "  [cyan]vllm serve <model>[/cyan]    â€” start vLLM\n"
+            "  [cyan]llama-server -m <gguf>[/cyan] â€” start llama.cpp\n\n"
             "Or set OPENAI_API_KEY / ANTHROPIC_API_KEY for cloud inference.\n\n"
             "[dim]To use a remote engine:[/dim]\n"
             "  [cyan]jarvis config set engine.ollama.host http://<remote-ip>:11434[/cyan]\n"
@@ -997,7 +1022,7 @@ def ask(
     engine_name, engine = resolved
 
     # ------------------------------------------------------------------
-    # Research mode — hybrid search + agentic loop over the knowledge store
+    # Research mode â€” hybrid search + agentic loop over the knowledge store
     # ------------------------------------------------------------------
     if research_mode:
         _run_research(
@@ -1156,9 +1181,10 @@ def ask(
                 capability_policy=sec.capability_policy,
                 rate_limiter=getattr(sec, "rate_limiter", None),
                 memory_files_config=effective_mf,
+                assume_yes=assume_yes,
             )
         except EngineContextLengthError as exc:
-            # Not a reachability problem — pointing the user at server/host
+            # Not a reachability problem â€” pointing the user at server/host
             # config (hint_no_engine) would be misleading here.
             console.print(f"[red]{exc}[/red]")
             sys.exit(1)
@@ -1260,7 +1286,7 @@ def ask(
                 max_tokens=max_tokens,
             )
     except EngineContextLengthError as exc:
-        # Not a reachability problem — pointing the user at server/host
+        # Not a reachability problem â€” pointing the user at server/host
         # config (hint_no_engine) would be misleading here.
         console.print(f"[red]{exc}[/red]")
         sys.exit(1)

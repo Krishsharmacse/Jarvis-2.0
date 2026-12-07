@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .injection import UntrustedContent, scan_untrusted, wrap_untrusted
 from .policy import (
     SENSITIVE_DIR_NAMES,
     Decision,
@@ -10,6 +11,7 @@ from .policy import (
     is_reparse_point,
     is_sensitive_path,
 )
+from .redaction import RedactionResult, Redactor
 
 __all__ = [
     "Operation",
@@ -18,4 +20,9 @@ __all__ = [
     "SENSITIVE_DIR_NAMES",
     "is_reparse_point",
     "is_sensitive_path",
+    "RedactionResult",
+    "Redactor",
+    "UntrustedContent",
+    "scan_untrusted",
+    "wrap_untrusted",
 ]
