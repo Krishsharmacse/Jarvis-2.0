@@ -1,6 +1,6 @@
-# Testing Report
+﻿# Testing Report
 
-> Status: **PC Intelligence lane green.** 213 passed, 2 skipped (opt-in
+> Status: **PC Intelligence lane green.** 214 passed, 2 skipped (opt-in
 > performance benchmarks). No test result in this report is invented; every
 > number comes from an actual run on this machine.
 
@@ -26,11 +26,12 @@ is the supported way to run the suite.
 ## 2. Result
 
 ```text
-213 passed, 2 skipped in 12.02s
+214 passed, 2 skipped
 ```
 
-(A cold run of the same lane took 24.57 s; the difference is filesystem cache
-and machine load.)
+Observed wall time for the full lane ranged from **9.57 s to 27.88 s** across
+runs on the same machine; the spread is filesystem cache and load, not test
+behaviour.
 
 The 2 skipped tests are `test_scan_and_incremental_rescan` and
 `test_fts_query_latency`, skipped unless `OPENJARVIS_RUN_PERF=1`.
@@ -49,7 +50,7 @@ The 2 skipped tests are `test_scan_and_incremental_rescan` and
 | 12 | `test_graph_store.py` — entities, metadata, chunks |
 | 12 | `test_knowledge_graph.py` — legacy KG tools |
 | 11 | `test_incremental.py` — hashes, chunk reuse, rename, reconcile |
-| 10 | `test_tool_integration.py` — graph-backed read tools |
+| 11 | `test_tool_integration.py` — graph-backed read tools |
 | 10 | `test_graph_traversal.py` — relation traversal |
 | 8 | `test_graph_fts.py` — FTS5 search and snippets |
 | 7 | `test_hybrid.py` — RRF fusion and boosts |
@@ -59,7 +60,7 @@ The 2 skipped tests are `test_scan_and_incremental_rescan` and
 | 5 | `test_graph_schema.py` — schema and integrity |
 | 5 | `test_reliability.py` — reopen, integrity, stale vectors, rebuild |
 | 2 | `test_performance.py` — opt-in benchmarks |
-| **215** | **total collected** (213 pass, 2 skip) |
+| **216** | **total collected** (214 pass, 2 skip) |
 
 ## 4. What is explicitly verified
 
@@ -71,6 +72,8 @@ The 2 skipped tests are `test_scan_and_incremental_rescan` and
   `get_directory_tree`, `search_documents`, `semantic_search`,
   `get_index_stats`, `rebuild_index` answer from the graph and set
   `metadata.source == "graph"`.
+- **Duplicate scoping:** `find_duplicate_files` respects the requested `root`
+  and `min_size_mb`; graph results are filtered before they are reported.
 - **Incremental:** second scan embeds nothing; one-line change re-embeds one
   chunk; rename reuses embeddings; partial scans do not delete unseen files.
 - **Recovery:** graph survives close/reopen; integrity check is `ok`; stale
@@ -106,9 +109,10 @@ uv run --with ruff ruff check `
   tests/pc_intelligence/test_performance.py
 ```
 
-Pre-existing lint debt in `tools/semantic.py`, `tools/document.py` and
-`tools/filesystem.py` is left untouched to avoid a mass reformat; only new or
-functional `F`/`E9` errors were fixed.
+Pre-existing lint debt in `tools/semantic.py` and `tools/document.py` is left
+untouched to avoid a mass reformat; only new or functional `F`/`E9` errors were
+fixed. The unused imports in `tools/filesystem.py` were removed because that
+file was edited for Phase 8/9.
 
 ## 7. Reproducibility notes
 

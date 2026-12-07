@@ -85,6 +85,15 @@ semantic model.
 `GraphStore.integrity_check()` runs `PRAGMA integrity_check`,
 `PRAGMA foreign_key_check`, and an FTS5 `integrity-check`.
 
+### Limitation: duplicate detection covers indexed content only
+
+`find_duplicate_files` groups by `file_metadata.content_hash`. A full SHA-256 is
+computed only for files the scanner reads as content; large or unsupported
+binaries stay metadata-only and therefore are not reported as duplicates from
+the graph. When the graph has no matching groups, the tool falls back to a live
+size-then-hash walk (still inside the policy roots). This is a deliberate
+I/O/CPU tradeoff, not a silent failure: the live fallback is the safety net.
+
 ## 7. Tool surface
 
 - `index_directory(path=..., extensions=[...])` — runs the graph `Indexer`.

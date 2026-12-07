@@ -104,6 +104,35 @@ def test_list_directory_uses_graph(workspace) -> None:
     assert {"alpha.py", "beta.py"} <= names
 
 
+def test_duplicates_respect_root_and_min_size(workspace) -> None:
+    from openjarvis.pc_intelligence.tools.filesystem import (
+        FindDuplicateFilesTool,
+    )
+
+    root, _config = workspace
+    _index(root)
+
+    # The duplicate copies live at the workspace root, not under src/.
+    scoped = FindDuplicateFilesTool().execute(
+        root=str(root / "src"), min_size_mb=0.001
+    )
+    assert scoped.success is True
+    assert scoped.metadata["count"] == 0
+
+    # Each copy is ~4 KB, so a 1 MB floor must exclude the pair.
+    too_small = FindDuplicateFilesTool().execute(
+        root=str(root), min_size_mb=1
+    )
+    assert too_small.metadata["count"] == 0
+
+    # With the right root and floor, the graph reports the pair.
+    found = FindDuplicateFilesTool().execute(
+        root=str(root), min_size_mb=0.001
+    )
+    assert found.metadata["source"] == "graph"
+    assert found.metadata["count"] >= 1
+
+
 def test_recent_large_and_duplicates_use_graph(workspace) -> None:
     from openjarvis.pc_intelligence.tools.filesystem import (
         FindDuplicateFilesTool,

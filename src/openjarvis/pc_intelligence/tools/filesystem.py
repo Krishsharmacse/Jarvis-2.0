@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
-import os
 import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, List, Optional
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.pc_intelligence.config import FilesystemSearchConfig, load_pc_intelligence_config
+from openjarvis.pc_intelligence.graph.identity import is_within
 from openjarvis.pc_intelligence.security.tool_guard import (
     PolicyEnforcingTool,
     allowed_roots,
@@ -1497,12 +1497,36 @@ class FindDuplicateFilesTool(PolicyEnforcingTool):
 
         with open_graph_store() as graph:
             if graph is not None:
-                groups = graph.duplicate_file_groups(limit=limit)
-                if groups:
-                    output_lines = [
-                        f"Found {len(groups)} duplicate group(s) (indexed):"
+                groups = graph.duplicate_file_groups(limit=max(limit * 4, limit))
+                filtered: List[dict] = []
+                for group in groups:
+                    members = [
+                        member
+                        for member in group["files"]
+                        if (member.get("size_bytes") or 0) >= min_size_bytes
+                        and any(
+                            is_within(member["canonical_path"], root)
+                            for root in roots
+                        )
                     ]
-                    for group in groups:
+                    if len(members) >= 2:
+                        filtered.append(
+                            {
+                                **group,
+                                "count": len(members),
+                                "total_bytes": sum(
+                                    member.get("size_bytes") or 0
+                                    for member in members
+                                ),
+                                "files": members,
+                            }
+                        )
+                filtered = filtered[:limit]
+                if filtered:
+                    output_lines = [
+                        f"Found {len(filtered)} duplicate group(s) (indexed):"
+                    ]
+                    for group in filtered:
                         size_mb = group["total_bytes"] / (1024 * 1024)
                         output_lines.append(
                             f"\n  Group (hash: {group['content_hash'][:16]}..., "
@@ -1515,13 +1539,13 @@ class FindDuplicateFilesTool(PolicyEnforcingTool):
                         content="\n".join(output_lines),
                         success=True,
                         metadata={
-                            "count": len(groups),
-                            "groups": groups,
+                            "count": len(filtered),
+                            "groups": filtered,
                             "source": "graph",
-                            "truncated": len(groups) >= limit,
+                            "truncated": len(filtered) >= limit,
                             "warnings": (
                                 [f"limited to {limit} groups"]
-                                if len(groups) >= limit
+                                if len(filtered) >= limit
                                 else []
                             ),
                         },
