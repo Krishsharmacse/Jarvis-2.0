@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
 from ..security.policy import Operation, PCPolicy
-from . import identity
+from . import hashing, identity
 from .chunking import chunk_text
 from .errors import NoApprovedRootsError, ScanInProgressError
 from .models import Chunk, Entity, FileMetadata
@@ -205,6 +205,9 @@ class ScanReport:
     unchanged_count: int = 0
     error_count: int = 0
     skipped_count: int = 0
+    chunks_added: int = 0
+    chunks_updated: int = 0
+    chunks_removed: int = 0
     truncated: bool = False
     cancelled: bool = False
     stop_reason: str = "completed"
@@ -223,6 +226,9 @@ class ScanReport:
             "unchanged_count": self.unchanged_count,
             "error_count": self.error_count,
             "skipped_count": self.skipped_count,
+            "chunks_added": self.chunks_added,
+            "chunks_updated": self.chunks_updated,
+            "chunks_removed": self.chunks_removed,
             "truncated": self.truncated,
             "cancelled": self.cancelled,
             "stop_reason": self.stop_reason,
@@ -328,6 +334,14 @@ class Scanner:
         finally:
             report.elapsed_seconds = time.monotonic() - self._start
             self.store.finish_scan(scan_id, status=report.stop_reason)
+            if (
+                report.stop_reason == "completed"
+                and not report.truncated
+                and not report.cancelled
+            ):
+                # A finished scan has no resume point; keep the cursor only
+                # when the walk stopped early.
+                self.store.set_index_state("scan_cursor", "")
             self._release_scan_lock()
 
         return report
@@ -347,13 +361,16 @@ class Scanner:
 
         root_id = self._ensure_directory(root, parent_id=None)
         stack: list[tuple[Path, int, str]] = [(root, 0, root_id)]
+        last_path = root
 
         while stack:
             reason = self._stop_reason(report, cancel_event)
             if reason is not None:
+                self._checkpoint(last_path, report)
                 return reason
 
             current, depth, parent_id = stack.pop()
+            last_path = current
             try:
                 entries = sorted(
                     os.scandir(current), key=lambda entry: entry.name.lower()
@@ -365,6 +382,7 @@ class Scanner:
             for entry in entries:
                 reason = self._stop_reason(report, cancel_event)
                 if reason is not None:
+                    self._checkpoint(current, report)
                     return reason
 
                 path = Path(entry.path)
@@ -464,6 +482,19 @@ class Scanner:
         entity_id = identity.file_entity_id(path)
         existing = self.store.get_file_metadata(entity_id)
         if self._unchanged(existing, info):
+            self.store.mark_scanned(entity_id)
+            report.unchanged_count += 1
+            return
+
+        quick = hashing.quick_hash(path, info)
+        stored_hash = self.store.get_file_hash(entity_id)
+        if (
+            quick
+            and stored_hash is not None
+            and stored_hash["quick_hash"] == quick
+            and existing is not None
+        ):
+            self.store.mark_scanned(entity_id)
             report.unchanged_count += 1
             return
 
@@ -476,6 +507,12 @@ class Scanner:
             extraction_status="none",
         )
         report.metadata_count += 1
+        self.store.set_file_hash(
+            entity_id,
+            size_bytes=info.st_size,
+            mtime=info.st_mtime,
+            quick_hash=quick or None,
+        )
 
         suffix = path.suffix.lower()
         if suffix not in self.options.content_extensions:
@@ -498,7 +535,7 @@ class Scanner:
         if not pieces:
             return
 
-        self.store.replace_chunks(
+        sync_stats = self.store.sync_chunks(
             entity_id,
             [
                 Chunk(
@@ -512,6 +549,16 @@ class Scanner:
                 )
                 for piece in pieces
             ],
+        )
+        report.chunks_added += sync_stats.get("added", 0)
+        report.chunks_updated += sync_stats.get("updated", 0)
+        report.chunks_removed += sync_stats.get("removed", 0)
+        self.store.set_file_hash(
+            entity_id,
+            size_bytes=info.st_size,
+            mtime=info.st_mtime,
+            quick_hash=quick or None,
+            content_hash=digest,
         )
         self.store.set_file_metadata(
             FileMetadata(

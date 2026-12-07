@@ -160,6 +160,12 @@ class IndexingServiceConfig:
     # CPU throttle (0-100, percentage of CPU to use)
     cpu_throttle_percent: int = 50
 
+    # Periodic reconciliation interval; do not rely on file notifications
+    reconcile_interval_minutes: int = 15
+
+    # Embed new/changed chunks after a scan when an embedder is configured
+    embed_on_scan: bool = True
+
 
 @dataclass(slots=True)
 class SecurityPolicyConfig:

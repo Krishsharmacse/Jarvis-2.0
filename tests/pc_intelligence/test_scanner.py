@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
@@ -166,11 +165,9 @@ def test_checkpoint_and_scan_state_are_written(store, tree) -> None:
 
     assert store.get_index_state("scan_id") == report.scan_id
     assert store.get_index_state("scan_status") == "completed"
-    cursor = store.get_index_state("scan_cursor")
-    assert cursor is not None
-    payload = json.loads(cursor)
-    assert payload["path"]
-    assert payload["files_seen"] >= 1
+    # A completed scan has no resume point; the cursor is cleared so the next
+    # scan is not mistaken for a continuation.
+    assert store.get_index_state("scan_cursor") in (None, "")
 
 
 def test_scan_requires_roots(store) -> None:

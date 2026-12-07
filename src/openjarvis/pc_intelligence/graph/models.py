@@ -52,7 +52,7 @@ RELATION_TYPES = frozenset(
 )
 
 INDEX_STATUSES = frozenset(
-    {"pending", "metadata", "content", "embedded", "error", "denied"}
+    {"pending", "metadata", "content", "embedded", "error", "denied", "missing"}
 )
 ACCESS_STATUSES = frozenset({"ok", "denied", "missing", "unreadable"})
 EXTRACTION_STATUSES = frozenset({"none", "ok", "unsupported", "error", "denied"})

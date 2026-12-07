@@ -683,6 +683,16 @@ class GraphStore:
             "SELECT * FROM file_hashes WHERE entity_id = ?", (entity_id,)
         )
 
+    def find_by_file_hash(
+        self, content_hash: str, *, limit: int = 100
+    ) -> List[Entity]:
+        rows = self._read(
+            "SELECT e.* FROM entities e JOIN file_hashes h "
+            "ON h.entity_id = e.entity_id WHERE h.content_hash = ? LIMIT ?",
+            (content_hash, max(1, limit)),
+        )
+        return [self._row_to_entity(row) for row in rows]
+
     def set_file_hash(
         self,
         entity_id: str,
@@ -874,6 +884,31 @@ class GraphStore:
                 (entity_id,),
             )
         return int(cursor.rowcount or 0)
+
+    def mark_scanned(self, entity_id: str, *, when: Optional[float] = None) -> None:
+        """Record that a scan saw this file, even if it was unchanged."""
+        with self._tx() as conn:
+            conn.execute(
+                "UPDATE file_metadata SET last_scanned = ? WHERE entity_id = ?",
+                (when or time.time(), entity_id),
+            )
+
+    def missing_candidates(
+        self, root: str, *, scanned_before: float, limit: int = 10_000
+    ) -> List[Entity]:
+        """Files under *root* that the latest scan did not visit."""
+        boundary = identity.normalize_root(root)
+        rows = self._read(
+            "SELECT e.* FROM entities e "
+            "JOIN file_metadata m ON m.entity_id = e.entity_id "
+            "WHERE e.entity_type = 'file' "
+            "AND (e.canonical_path = ? OR e.canonical_path LIKE ?) "
+            "AND m.index_status != 'missing' "
+            "AND (m.last_scanned IS NULL OR m.last_scanned < ?) "
+            "ORDER BY e.entity_id LIMIT ?",
+            (boundary, boundary + os.sep + "%", scanned_before, max(1, limit)),
+        )
+        return [self._row_to_entity(row) for row in rows]
 
     def mark_missing(self, root: str, *, scanned_before: float) -> List[str]:
         """Mark files under *root* that this scan did not see as missing.
@@ -1111,6 +1146,17 @@ class GraphStore:
             "SELECT * FROM entity_embeddings WHERE vector_id = -1 LIMIT ?",
             (max(1, limit),),
         )
+
+    def reassign_embedding(
+        self, embedding_id: int, entity_id: str, chunk_id: int
+    ) -> None:
+        """Move an embedding row to a new chunk without touching its vector."""
+        with self._tx() as conn:
+            conn.execute(
+                "UPDATE entity_embeddings SET entity_id = ?, chunk_id = ? "
+                "WHERE id = ?",
+                (entity_id, chunk_id, embedding_id),
+            )
 
     def update_vector_id(self, embedding_id: int, vector_id: int) -> None:
         with self._tx() as conn:
