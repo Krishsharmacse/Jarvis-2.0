@@ -174,20 +174,21 @@ def test_tool_root_parameter_cannot_escape(policy, tmp_path) -> None:
     assert "denied" in result.content.lower()
 
 
-def test_index_directory_skips_sensitive_subtree(policy, monkeypatch) -> None:
+def test_index_directory_skips_sensitive_subtree(
+    policy, tmp_path, monkeypatch
+) -> None:
+    from openjarvis.pc_intelligence.config import PCIntelligenceConfig
+    from openjarvis.pc_intelligence.graph import GraphStore
+    from openjarvis.pc_intelligence.tools import graph_runtime as runtime_module
     from openjarvis.pc_intelligence.tools import semantic
 
-    added: list[str] = []
-
-    class FakeIndex:
-        def add_document(self, path, chunks, language):
-            added.append(str(path))
-            return len(chunks)
-
-        def get_stats(self):
-            return {"document_count": len(added), "chunk_count": 1}
-
-    monkeypatch.setattr(semantic, "_get_semantic_index", lambda: FakeIndex())
+    config = PCIntelligenceConfig()
+    config.indexing.graph_db_path = str(tmp_path / "knowledge_graph.db")
+    config.indexing.embed_on_scan = True
+    config.retrieval.index_path = str(tmp_path / "vectors.faiss")
+    config.retrieval.embedding_backend = "hash"
+    config.retrieval.semantic_enabled = True
+    monkeypatch.setattr(runtime_module, "load_config", lambda: config)
 
     good = policy / "app.py"
     good.write_text("print('hello')")
@@ -197,9 +198,15 @@ def test_index_directory_skips_sensitive_subtree(policy, monkeypatch) -> None:
 
     result = semantic.IndexDirectoryTool().execute(path=str(policy))
     assert result.success is True
-    assert str(good) in added
-    assert str(secret) not in added
-    assert result.metadata["denied"] >= 1
+    assert result.metadata["files_indexed"] >= 1
+    assert result.metadata["skipped"] >= 1
+
+    store = GraphStore(tmp_path / "knowledge_graph.db")
+    try:
+        assert store.find_entities(name_contains="app.py")
+        assert not store.find_entities(name_contains="config.py")
+    finally:
+        store.close()
 
 
 # -- CLI confirmation -------------------------------------------------------

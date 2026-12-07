@@ -26,7 +26,12 @@ from openjarvis.tools._stubs import ToolSpec
 
 
 # Default config instance
-_DEFAULT_CONFIG = load_pc_intelligence_config()
+_DEFAULT_CONFIG = load_pc_intelligence_config().filesystem
+
+
+def _config_for(tool) -> FilesystemSearchConfig:
+    """Return the tool's config, falling back to the loaded defaults."""
+    return _get_config(getattr(tool, "_config", None))
 
 
 def _get_config(config=None) -> FilesystemSearchConfig:
@@ -285,8 +290,42 @@ class FindFileTool(PolicyEnforcingTool):
         max_depth = params.get("max_depth")
         include_metadata = params.get("include_metadata", True)
 
-        config = self._config
+        config = _config_for(self)
         roots = [_resolve_path(root_str)] if root_str else _get_allowed_roots(config)
+
+        # Graph first: no filesystem walk when the index already knows the name.
+        from .graph_bridge import entity_dict, find_entities, open_graph_store
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                matches = find_entities(
+                    graph,
+                    pattern,
+                    entity_type="file",
+                    root=str(roots[0]) if root_str else None,
+                    limit=max_results,
+                )
+                if matches:
+                    results = [entity_dict(graph, entity) for entity in matches]
+                    lines = [
+                        f"Found {len(results)} file(s) matching '{pattern}' (indexed):"
+                    ]
+                    for item in results:
+                        lines.append(
+                            f"  {item['path']} ({item['size_bytes']} bytes)"
+                        )
+                    return ToolResult(
+                        tool_name="find_file",
+                        content="\n".join(lines),
+                        success=True,
+                        metadata={
+                            "pattern": pattern,
+                            "count": len(results),
+                            "results": results,
+                            "source": "graph",
+                            "truncated": len(results) >= max_results,
+                        },
+                    )
 
         results = []
         for root in roots:
@@ -403,9 +442,39 @@ class FindFolderTool(PolicyEnforcingTool):
         timeout_seconds = params.get("timeout", 30.0)  # 30 second default timeout for folder search
         max_dirs = params.get("max_dirs", 5000)  # Limit total directories visited
 
-        config = self._config
+        config = _config_for(self)
         # Use project scan dirs by default for folder search
         roots = [_resolve_path(root_str)] if root_str else _get_project_roots()
+
+        from .graph_bridge import entity_dict, find_entities, open_graph_store
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                matches = find_entities(
+                    graph,
+                    pattern,
+                    entity_type="directory",
+                    root=str(roots[0]) if root_str else None,
+                    limit=max_results,
+                )
+                if matches:
+                    results = [entity_dict(graph, entity) for entity in matches]
+                    lines = [
+                        f"Found {len(results)} folder(s) matching '{pattern}' (indexed):"
+                    ]
+                    for item in results:
+                        lines.append(f"  {item['path']}")
+                    return ToolResult(
+                        tool_name="find_folder",
+                        content="\n".join(lines),
+                        success=True,
+                        metadata={
+                            "pattern": pattern,
+                            "count": len(results),
+                            "results": results,
+                            "source": "graph",
+                        },
+                    )
 
         results = []
         total_dirs_visited = 0
@@ -563,8 +632,43 @@ class SearchFilesTool(PolicyEnforcingTool):
         use_regex = params.get("use_regex", False)
         context_lines = params.get("context_lines", 2)
 
-        config = self._config
+        config = _config_for(self)
         roots = [_resolve_path(root_str)] if root_str else _get_allowed_roots(config)
+
+        # Full-text search first when the graph has indexed content.
+        if not use_regex:
+            from .graph_bridge import open_graph_store, search_content
+
+            extensions = None
+            if file_pattern and file_pattern.startswith("*."):
+                extensions = [file_pattern[1:]]
+            with open_graph_store() as graph:
+                if graph is not None:
+                    hits = search_content(
+                        graph,
+                        pattern,
+                        root=str(roots[0]) if root_str else None,
+                        extensions=extensions,
+                        limit=max_results,
+                    )
+                    if hits:
+                        output = [
+                            f"Found {len(hits)} indexed match(es) for '{pattern}':"
+                        ]
+                        for hit in hits:
+                            snippet = (hit["snippet"] or "").replace("\n", " ")
+                            output.append(f"  {hit['path']}: {snippet}")
+                        return ToolResult(
+                            tool_name="search_files",
+                            content="\n".join(output),
+                            success=True,
+                            metadata={
+                                "pattern": pattern,
+                                "count": len(hits),
+                                "results": hits,
+                                "source": "graph",
+                            },
+                        )
 
         # Compile regex
         flags = 0 if case_sensitive else re.IGNORECASE
@@ -736,7 +840,7 @@ class ListDirectoryTool(PolicyEnforcingTool):
         filter_pattern = params.get("filter")
         include_hidden = params.get("include_hidden", False)
 
-        config = self._config
+        config = _config_for(self)
         path = _resolve_path(path_str)
 
         if not path.exists():
@@ -753,6 +857,60 @@ class ListDirectoryTool(PolicyEnforcingTool):
             )
 
         results = []
+
+        # Prefer the knowledge graph when this directory has been indexed.
+        from .graph_bridge import (
+            directory_children,
+            directory_tree,
+            entity_dict,
+            open_graph_store,
+        )
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                entities = (
+                    directory_tree(graph, str(path), max_depth=max_depth, limit=1000)
+                    if recursive
+                    else directory_children(graph, str(path), limit=1000)
+                )
+                for entity in entities:
+                    item = entity_dict(graph, entity)
+                    if not include_hidden and item["name"].startswith("."):
+                        continue
+                    if filter_pattern and not _matches_pattern(
+                        Path(item["path"]), filter_pattern
+                    ):
+                        continue
+                    results.append(
+                        {
+                            "path": item["path"],
+                            "name": item["name"],
+                            "size": _format_size(item["size_bytes"] or 0),
+                            "size_bytes": item["size_bytes"] or 0,
+                            "modified": _format_time(item["modified_at"] or 0),
+                            "created": "",
+                            "type": "directory"
+                            if entity.entity_type == "directory"
+                            else "file",
+                            "extension": Path(item["name"]).suffix.lower(),
+                            "depth": max(
+                                0,
+                                len(
+                                    Path(item["path"])
+                                    .relative_to(path)
+                                    .parts
+                                )
+                                - 1,
+                            )
+                            if Path(item["path"]) != path
+                            else 0,
+                        }
+                    )
+
+        if results:
+            return self._format_listing(
+                path, results, sort_by, sort_order, source="graph"
+            )
 
         def _collect(current: Path, depth: int):
             if depth > max_depth:
@@ -786,6 +944,17 @@ class ListDirectoryTool(PolicyEnforcingTool):
 
         _collect(path, 0)
 
+        return self._format_listing(path, results, sort_by, sort_order)
+
+    def _format_listing(
+        self,
+        path: Path,
+        results: List[dict],
+        sort_by: str,
+        sort_order: str,
+        *,
+        source: str = "filesystem",
+    ) -> ToolResult:
         # Sort results
         reverse = sort_order.lower() == "desc"
         if sort_by == "size":
@@ -807,10 +976,10 @@ class ListDirectoryTool(PolicyEnforcingTool):
         
         for d in dirs:
             indent = "  " * d["depth"]
-            output_lines.append(f"{indent}ðŸ“ {d['name']}/ (modified: {d['modified']})")
+            output_lines.append(f"{indent}📁 {d['name']}/ (modified: {d['modified']})")
         for f in files:
             indent = "  " * f["depth"]
-            output_lines.append(f"{indent}ðŸ“„ {f['name']} ({f['size']}, modified: {f['modified']})")
+            output_lines.append(f"{indent}📄 {f['name']} ({f['size']}, modified: {f['modified']})")
 
         return ToolResult(
             tool_name="list_directory",
@@ -821,6 +990,7 @@ class ListDirectoryTool(PolicyEnforcingTool):
                 "total_dirs": len(dirs),
                 "total_files": len(files),
                 "results": results,
+                "source": source,
             },
         )
 
@@ -991,8 +1161,56 @@ class GetRecentFilesTool(PolicyEnforcingTool):
         hours = params.get("hours")
         file_pattern = params.get("file_pattern")
 
-        config = self._config
+        config = _config_for(self)
         roots = [_resolve_path(root_str)] if root_str else _get_allowed_roots(config)
+
+        # Prefer the knowledge graph when it has indexed files.
+        from .graph_bridge import entity_dict, open_graph_store, recent_files
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                entities = recent_files(
+                    graph, root=str(roots[0]) if root_str else None, limit=limit
+                )
+                graph_results = []
+                for entity in entities:
+                    item = entity_dict(graph, entity)
+                    if file_pattern and not _matches_pattern(
+                        Path(item["path"]), file_pattern
+                    ):
+                        continue
+                    if hours and (item["modified_at"] or 0) < time.time() - hours * 3600:
+                        continue
+                    graph_results.append(
+                        {
+                            "path": item["path"],
+                            "name": item["name"],
+                            "size": _format_size(item["size_bytes"] or 0),
+                            "size_bytes": item["size_bytes"] or 0,
+                            "modified": _format_time(item["modified_at"] or 0),
+                            "modified_timestamp": item["modified_at"] or 0,
+                            "extension": Path(item["name"]).suffix.lower(),
+                        }
+                    )
+                if graph_results:
+                    output_lines = [
+                        f"Most recent {len(graph_results)} file(s) (indexed):"
+                    ]
+                    for item in graph_results:
+                        output_lines.append(
+                            f"  {item['path']} ({item['size']}, "
+                            f"modified: {item['modified']})"
+                        )
+                    return ToolResult(
+                        tool_name="get_recent_files",
+                        content="\n".join(output_lines),
+                        success=True,
+                        metadata={
+                            "count": len(graph_results),
+                            "results": graph_results,
+                            "source": "graph",
+                        },
+                    )
 
         cutoff_time = time.time() - (hours * 3600) if hours else 0
 
@@ -1096,8 +1314,51 @@ class FindLargeFilesTool(PolicyEnforcingTool):
 
         min_size_bytes = int(min_size_mb * 1024 * 1024)
 
-        config = self._config
+        config = _config_for(self)
         roots = [_resolve_path(root_str)] if root_str else _get_allowed_roots(config)
+
+        from .graph_bridge import entity_dict, large_files, open_graph_store
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                entities = large_files(
+                    graph,
+                    root=str(roots[0]) if root_str else None,
+                    limit=limit,
+                    min_size=min_size_bytes,
+                )
+                if entities:
+                    graph_results = [
+                        {
+                            "path": item["path"],
+                            "name": item["name"],
+                            "size": _format_size(item["size_bytes"] or 0),
+                            "size_bytes": item["size_bytes"] or 0,
+                            "modified": _format_time(item["modified_at"] or 0),
+                            "extension": Path(item["name"]).suffix.lower(),
+                        }
+                        for item in (entity_dict(graph, entity) for entity in entities)
+                    ]
+                    output_lines = [
+                        f"Found {len(graph_results)} file(s) larger than "
+                        f"{min_size_mb} MB (indexed):"
+                    ]
+                    for item in graph_results:
+                        output_lines.append(
+                            f"  {item['path']} ({item['size']}, "
+                            f"modified: {item['modified']})"
+                        )
+                    return ToolResult(
+                        tool_name="find_large_files",
+                        content="\n".join(output_lines),
+                        success=True,
+                        metadata={
+                            "min_size_mb": min_size_mb,
+                            "count": len(graph_results),
+                            "results": graph_results,
+                            "source": "graph",
+                        },
+                    )
 
         all_files = []
         for root in roots:
@@ -1194,8 +1455,36 @@ class FindDuplicateFilesTool(PolicyEnforcingTool):
 
         min_size_bytes = int(min_size_mb * 1024 * 1024)
 
-        config = self._config
+        config = _config_for(self)
         roots = [_resolve_path(root_str)] if root_str else _get_allowed_roots(config)
+
+        from .graph_bridge import open_graph_store
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                groups = graph.duplicate_file_groups(limit=limit)
+                if groups:
+                    output_lines = [
+                        f"Found {len(groups)} duplicate group(s) (indexed):"
+                    ]
+                    for group in groups:
+                        size_mb = group["total_bytes"] / (1024 * 1024)
+                        output_lines.append(
+                            f"\n  Group (hash: {group['content_hash'][:16]}..., "
+                            f"size: {size_mb:.1f} MB):"
+                        )
+                        for member in group["files"]:
+                            output_lines.append(f"    {member['canonical_path']}")
+                    return ToolResult(
+                        tool_name="find_duplicate_files",
+                        content="\n".join(output_lines),
+                        success=True,
+                        metadata={
+                            "count": len(groups),
+                            "groups": groups,
+                            "source": "graph",
+                        },
+                    )
 
         # First pass: collect files by size
         size_map: Dict[int, List[Path]] = {}
@@ -1321,7 +1610,7 @@ class GetDirectoryTreeTool(PolicyEnforcingTool):
         show_size = params.get("show_size", False)
         filter_pattern = params.get("filter")
 
-        config = self._config
+        config = _config_for(self)
         path = _resolve_path(path_str)
 
         if not path.exists():
@@ -1338,6 +1627,44 @@ class GetDirectoryTreeTool(PolicyEnforcingTool):
             )
 
         lines = [f"{path.name}/"]
+
+        from .graph_bridge import directory_tree_nodes, open_graph_store
+
+        with open_graph_store() as graph:
+            if graph is not None:
+                nodes = directory_tree_nodes(
+                    graph, str(path), max_depth=max_depth, limit=1000
+                )
+                if nodes:
+                    for entity, depth in nodes:
+                        if entity.name.startswith(".") and not filter_pattern:
+                            continue
+                        if filter_pattern and not _matches_pattern(
+                            Path(entity.name), filter_pattern
+                        ):
+                            continue
+                        indent = "    " * (depth - 1)
+                        if entity.entity_type == "directory":
+                            lines.append(f"{indent}{entity.name}/")
+                        elif show_files:
+                            size = ""
+                            if show_size:
+                                metadata = graph.get_file_metadata(
+                                    entity.entity_id
+                                )
+                                if metadata is not None:
+                                    size = f" ({_format_size(metadata.size_bytes)})"
+                            lines.append(f"{indent}{entity.name}{size}")
+                    return ToolResult(
+                        tool_name="get_directory_tree",
+                        content="\n".join(lines),
+                        success=True,
+                        metadata={
+                            "path": str(path),
+                            "max_depth": max_depth,
+                            "source": "graph",
+                        },
+                    )
 
         def _build_tree(current: Path, prefix: str, depth: int):
             if depth >= max_depth:

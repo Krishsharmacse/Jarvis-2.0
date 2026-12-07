@@ -394,6 +394,10 @@ class SemanticSearchTool(PolicyEnforcingTool):
         threshold = params.get("threshold", 0.3)
         filter_ext = params.get("filter_extension")
 
+        graph_result = self._graph_search(query, top_k, filter_ext)
+        if graph_result is not None:
+            return graph_result
+
         index = _get_semantic_index()
         if index is None:
             return ToolResult(
@@ -439,6 +443,92 @@ class SemanticSearchTool(PolicyEnforcingTool):
             success=True,
             metadata={"query": query, "count": len(results), "results": results},
         )
+
+    def _graph_search(
+        self, query: str, top_k: int, filter_ext: Optional[str]
+    ) -> Optional[ToolResult]:
+        """Search the knowledge graph; ``None`` means "fall back to legacy"."""
+        try:
+            from openjarvis.pc_intelligence.retrieval.pipeline import (
+                RetrievalPipeline,
+            )
+            from openjarvis.pc_intelligence.security.tool_guard import (
+                get_tool_policy,
+            )
+
+            from .graph_runtime import graph_runtime
+        except Exception:  # noqa: BLE001 - optional integration
+            return None
+
+        with graph_runtime(require_existing=True) as runtime:
+            if runtime is None:
+                return None
+            stats = runtime.store.get_graph_statistics()
+            if not stats.get("chunks_total"):
+                return None
+
+            pipeline = RetrievalPipeline(
+                runtime.store,
+                policy=get_tool_policy(),
+                embedder=runtime.embedder,
+                index=runtime.index,
+            )
+            result = pipeline.search(query, limit=top_k)
+            evidence = result.evidence
+            if filter_ext:
+                suffix = filter_ext.lower()
+                evidence = [
+                    item
+                    for item in evidence
+                    if (item.path or "").lower().endswith(suffix)
+                ]
+
+            results = [
+                {
+                    "file_path": item.path,
+                    "text": item.excerpt,
+                    "score": item.score,
+                    "extension": Path(item.path or "").suffix.lower(),
+                    "methods": list(item.methods),
+                    "entity_id": item.entity_id,
+                }
+                for item in evidence
+            ]
+
+            if not results:
+                return ToolResult(
+                    tool_name="semantic_search",
+                    content=f"No semantic matches found for: {query}",
+                    success=True,
+                    metadata={
+                        "query": query,
+                        "count": 0,
+                        "results": [],
+                        "source": "graph",
+                        "warnings": list(result.warnings),
+                    },
+                )
+
+            output_lines = [f"Semantic search results for: '{query}' (graph)"]
+            for index, item in enumerate(results, 1):
+                output_lines.append(
+                    f"\n{index}. {item['file_path']} (score: {item['score']:.3f})"
+                )
+                output_lines.append(f"   {item['text'][:200]}...")
+
+            return ToolResult(
+                tool_name="semantic_search",
+                content="\n".join(output_lines),
+                success=True,
+                metadata={
+                    "query": query,
+                    "count": len(results),
+                    "results": results,
+                    "source": "graph",
+                    "methods": list(result.methods),
+                    "warnings": list(result.warnings),
+                },
+            )
 
 
 # ============================================================================
@@ -507,103 +597,107 @@ class IndexDirectoryTool(PolicyEnforcingTool):
                 success=False,
             )
 
-        index = _get_semantic_index()
-        if index is None:
+        from openjarvis.pc_intelligence.graph.scanner import ScanOptions, Scanner
+        from openjarvis.pc_intelligence.indexing.incremental import Indexer
+        from openjarvis.pc_intelligence.security.tool_guard import get_tool_policy
+
+        from .graph_runtime import graph_runtime
+
+        with graph_runtime() as runtime:
+            if runtime is None:
+                return ToolResult(
+                    tool_name="index_directory",
+                    content="Knowledge graph is unavailable.",
+                    success=False,
+                )
+
+            config = runtime.config
+            options = ScanOptions.from_config(config)
+            if extensions:
+                wanted = {
+                    str(ext) if str(ext).startswith(".") else "." + str(ext)
+                    for ext in extensions
+                }
+                lowered = {ext.lower() for ext in wanted}
+                options.content_extensions = frozenset(
+                    ext
+                    for ext in options.content_extensions
+                    if ext.lower() in lowered
+                )
+            if not recursive:
+                options.max_depth = 1
+
+            policy = get_tool_policy()
+            if force_reindex:
+                self._drop_indexed_subtree(runtime.store, path)
+
+            scanner = Scanner(
+                runtime.store, policy, options=options, roots=[path]
+            )
+            indexer = Indexer(
+                runtime.store,
+                policy,
+                config=config,
+                scanner=scanner,
+                embedder=runtime.embedder,
+                index=runtime.index,
+            )
+            report = indexer.scan()
+            stats = runtime.store.get_graph_statistics()
+
+            output_lines = [
+                f"Indexing complete for: {path}",
+                f"Files seen: {report.scan.files_seen}",
+                f"Files with content: {report.scan.content_count}",
+                f"Unchanged: {report.scan.unchanged_count}",
+                f"Chunks added: {report.scan.chunks_added}",
+                f"Chunks updated: {report.scan.chunks_updated}",
+                f"Chunks removed: {report.scan.chunks_removed}",
+                f"Embeddings created: {report.embedded}",
+                f"Renamed (reused vectors): {report.reconcile.renamed}",
+                f"Marked missing: {report.reconcile.deleted}",
+                f"Denied by policy: {report.scan.denied_count}",
+                f"Errors: {report.scan.error_count}",
+                f"Total chunks in graph: {stats['chunks_total']}",
+            ]
+            if report.scan.truncated:
+                output_lines.append(
+                    f"Partial scan: {report.scan.stop_reason}"
+                )
+
             return ToolResult(
                 tool_name="index_directory",
-                content="Semantic indexing not available. Enable in config.",
-                success=False,
+                content="\n".join(output_lines),
+                success=True,
+                metadata={
+                    "path": str(path),
+                    "files_seen": report.scan.files_seen,
+                    "files_indexed": report.scan.content_count,
+                    "chunks_created": report.scan.chunks_added,
+                    "chunks_updated": report.scan.chunks_updated,
+                    "chunks_removed": report.scan.chunks_removed,
+                    "embedded": report.embedded,
+                    "renamed": report.reconcile.renamed,
+                    "deleted": report.reconcile.deleted,
+                    "denied": report.scan.denied_count,
+                    "skipped": report.scan.skipped_count,
+                    "errors": report.scan.error_count,
+                    "total_chunks": stats["chunks_total"],
+                    "truncated": report.scan.truncated,
+                    "stop_reason": report.scan.stop_reason,
+                    "source": "graph",
+                },
             )
 
-        config = _get_semantic_config()
-        supported_exts = set(config.supported_extensions)
-        if extensions:
-            supported_exts = supported_exts.intersection(set(extensions))
+    @staticmethod
+    def _drop_indexed_subtree(store, path: Path) -> None:
+        """Remove index entries (never user files) below *path*."""
+        from openjarvis.pc_intelligence.graph import identity
 
-        # Import document parser
-        from openjarvis.pc_intelligence.tools.document import _parse_document, _detect_language
-
-        indexed_count = 0
-        chunk_count = 0
-        error_count = 0
-        denied_count = 0
-
-        from openjarvis.pc_intelligence.security.policy import Operation
-        from openjarvis.pc_intelligence.security.redaction import Redactor
-
-        redactor = Redactor()
-
-        def _index_dir(current: Path, depth: int):
-            nonlocal indexed_count, chunk_count, error_count, denied_count
-            if depth > 10:
-                return
-            try:
-                for entry in current.iterdir():
-                    if entry.is_file():
-                        if entry.suffix.lower() not in supported_exts:
-                            continue
-                        try:
-                            size = entry.stat().st_size
-                        except OSError:
-                            error_count += 1
-                            continue
-                        decision = authorize_path(
-                            Operation.INDEX,
-                            str(entry),
-                            tool="index_directory",
-                            size_bytes=size,
-                        )
-                        if not decision.allowed:
-                            denied_count += 1
-                            continue
-                        try:
-                            result = _parse_document(entry)
-                            if "error" not in result:
-                                text = redactor.redact(
-                                    result.get("text", "")
-                                ).text
-                                if text.strip():
-                                    language = _detect_language(entry)
-                                    chunks = _chunk_text(text, config.document_chunk_size, config.document_chunk_overlap)
-                                    added = index.add_document(entry, chunks, language)
-                                    if added > 0:
-                                        indexed_count += 1
-                                        chunk_count += added
-                        except Exception:
-                            error_count += 1
-                    elif entry.is_dir() and recursive:
-                        _index_dir(entry, depth + 1)
-            except (PermissionError, OSError):
-                pass
-
-        _index_dir(path, 0)
-
-        stats = index.get_stats()
-        
-        output_lines = [
-            f"Indexing complete for: {path}",
-            f"Files indexed: {indexed_count}",
-            f"Chunks created: {chunk_count}",
-            f"Errors: {error_count}",
-            f"Denied by policy: {denied_count}",
-            f"Total documents in index: {stats['document_count']}",
-            f"Total chunks in index: {stats['chunk_count']}",
-        ]
-
-        return ToolResult(
-            tool_name="index_directory",
-            content="\n".join(output_lines),
-            success=True,
-            metadata={
-                "path": str(path),
-                "files_indexed": indexed_count,
-                "chunks_created": chunk_count,
-                "errors": error_count,
-                "denied": denied_count,
-                "total_documents": stats['document_count'],
-                "total_chunks": stats['chunk_count'],
-            },
-        )
+        boundary = identity.normalize_root(path)
+        for entity in store.find_entities(path_prefix=boundary, limit=100_000):
+            if entity.entity_type == "file":
+                store.delete_entity(entity.entity_id, cascade=True)
 
 
 # ============================================================================
@@ -631,18 +725,46 @@ class GetIndexStatsTool(PolicyEnforcingTool):
         )
 
     def _execute(self, **params: Any) -> ToolResult:
+        from .graph_runtime import graph_runtime
+
+        with graph_runtime(embeddings=False, require_existing=True) as runtime:
+            if runtime is not None:
+                stats = runtime.store.get_graph_statistics()
+                by_type = stats.get("entities_by_type", {})
+                output_lines = [
+                    "Knowledge Graph Index Statistics:",
+                    f"  Database: {stats['db_path']}",
+                    f"  Entities: {stats['entities_total']}",
+                    f"  Files: {by_type.get('file', 0)}",
+                    f"  Directories: {by_type.get('directory', 0)}",
+                    f"  Projects: {by_type.get('project', 0)}",
+                    f"  Chunks: {stats['chunks_total']}",
+                    f"  Symbols: {stats['symbols_total']}",
+                    f"  Embeddings: {stats['embeddings_total']}",
+                    f"  Pending embeddings: {stats['pending_embeddings']}",
+                    f"  Relations: {stats['relations_total']}",
+                    f"  Scan errors: {stats['scan_errors_total']}",
+                ]
+                return ToolResult(
+                    tool_name="get_index_stats",
+                    content="\n".join(output_lines),
+                    success=True,
+                    metadata={**stats, "source": "graph"},
+                )
+
         index = _get_semantic_index()
         if index is None:
             return ToolResult(
                 tool_name="get_index_stats",
-                content="Semantic index not available.",
-                success=False,
+                content="No index found. Run index_directory first.",
+                success=True,
+                metadata={"source": "none"},
             )
 
         stats = index.get_stats()
         
         output_lines = [
-            "Semantic Index Statistics:",
+            "Semantic Index Statistics (legacy):",
             f"  Documents: {stats['document_count']}",
             f"  Chunks: {stats['chunk_count']}",
             f"  Total size: {stats['total_size_bytes'] / (1024*1024):.1f} MB",
@@ -696,35 +818,51 @@ class RebuildIndexTool(PolicyEnforcingTool):
                 success=False,
             )
 
-        config = _get_semantic_config()
-        index_path = Path(config.faiss_index_path).expanduser()
-        metadata_path = Path(config.metadata_db_path).expanduser()
+        from openjarvis.pc_intelligence.retrieval.vector_index import rebuild_index
 
-        # Remove existing files
-        for p in [index_path, metadata_path]:
-            try:
-                if p.exists():
-                    p.unlink()
-            except Exception:
-                pass
+        from .graph_runtime import graph_runtime
 
-        global _semantic_index
-        _semantic_index = None
+        with graph_runtime(require_existing=True) as runtime:
+            if runtime is None:
+                return ToolResult(
+                    tool_name="rebuild_index",
+                    content="No knowledge graph found. Run index_directory first.",
+                    success=False,
+                )
+            if not runtime.semantic_ready:
+                return ToolResult(
+                    tool_name="rebuild_index",
+                    content="Embedding backend unavailable; cannot rebuild vectors.",
+                    success=False,
+                )
 
-        # Reinitialize
-        index = _get_semantic_index()
-        if index is None:
-            return ToolResult(
-                tool_name="rebuild_index",
-                content="Failed to rebuild index.",
-                success=False,
+            batch_size = int(
+                getattr(runtime.config.limits, "max_embed_batch", 32)
             )
+            stats = rebuild_index(
+                runtime.store,
+                runtime.index,
+                runtime.embedder,
+                batch_size=batch_size,
+            )
+            warnings = list(runtime.warnings)
 
         return ToolResult(
             tool_name="rebuild_index",
-            content="Semantic index rebuilt successfully (empty).",
+            content=(
+                "Vector index rebuilt from the knowledge graph: "
+                f"{stats['embedded']} chunk(s) embedded, "
+                f"{stats['index_size']} vector(s) in the index."
+            ),
             success=True,
-            metadata={"status": "rebuilt"},
+            metadata={
+                "status": "rebuilt",
+                "chunks": stats["chunks"],
+                "embedded": stats["embedded"],
+                "index_size": stats["index_size"],
+                "warnings": warnings,
+                "source": "graph",
+            },
         )
 
 

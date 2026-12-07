@@ -364,6 +364,78 @@ class GraphStore:
         )
         return [self._row_to_entity(row) for row in rows]
 
+    def get_descendants(
+        self, entity_id: str, *, max_depth: int = 3, limit: int = 500
+    ) -> List[Entity]:
+        """Contained entities below *entity_id*, bounded by depth and count."""
+        rows = self._descendant_rows(entity_id, max_depth=max_depth, limit=limit)
+        ids = [row["entity_id"] for row in rows]
+        return self._entities_by_ids(ids)
+
+    def list_file_entities(
+        self,
+        *,
+        order_by: str = "modified_at",
+        descending: bool = True,
+        limit: int = 100,
+        path_prefix: Optional[str] = None,
+        min_size: int = 0,
+    ) -> List[Entity]:
+        """Files ordered by metadata, without walking the filesystem."""
+        column = {
+            "modified_at": "m.modified_at",
+            "created_at": "m.created_at",
+            "accessed_at": "m.accessed_at",
+            "size_bytes": "m.size_bytes",
+            "name": "e.name",
+        }.get(order_by)
+        if column is None:
+            raise ValueError(f"invalid order_by: {order_by!r}")
+        direction = "DESC" if descending else "ASC"
+        clauses = ["e.entity_type = 'file'", "m.size_bytes >= ?"]
+        params: List[Any] = [max(0, int(min_size))]
+        if path_prefix:
+            clauses.append("(e.canonical_path = ? OR e.canonical_path LIKE ?)")
+            boundary = identity.normalize_root(path_prefix)
+            params.extend([boundary, boundary + os.sep + "%"])
+        params.append(max(1, limit))
+        rows = self._read(
+            "SELECT e.* FROM entities e "
+            "JOIN file_metadata m ON m.entity_id = e.entity_id "
+            "WHERE " + " AND ".join(clauses) + f" ORDER BY {column} {direction} "
+            "LIMIT ?",
+            params,
+        )
+        return [self._row_to_entity(row) for row in rows]
+
+    def duplicate_file_groups(self, *, limit: int = 20) -> List[dict]:
+        rows = self._read(
+            "SELECT m.content_hash, COUNT(*) AS count, "
+            "SUM(m.size_bytes) AS total_bytes "
+            "FROM file_metadata m "
+            "WHERE m.content_hash IS NOT NULL AND m.content_hash != '' "
+            "GROUP BY m.content_hash HAVING COUNT(*) > 1 "
+            "ORDER BY total_bytes DESC LIMIT ?",
+            (max(1, limit),),
+        )
+        groups: List[dict] = []
+        for row in rows:
+            members = self._read(
+                "SELECT e.entity_id, e.name, e.canonical_path, m.size_bytes "
+                "FROM file_metadata m JOIN entities e ON e.entity_id = m.entity_id "
+                "WHERE m.content_hash = ? ORDER BY e.canonical_path",
+                (row["content_hash"],),
+            )
+            groups.append(
+                {
+                    "content_hash": row["content_hash"],
+                    "count": int(row["count"]),
+                    "total_bytes": int(row["total_bytes"] or 0),
+                    "files": [dict(member) for member in members],
+                }
+            )
+        return groups
+
     def get_parent(self, entity_id: str) -> Optional[Entity]:
         row = self._read_one(
             "SELECT p.* FROM entities p "
@@ -724,6 +796,14 @@ class GraphStore:
                     time.time(),
                 ),
             )
+            if content_hash is not None:
+                # Keep file_metadata.content_hash in sync so duplicate and
+                # hash lookups do not have to join file_hashes.
+                conn.execute(
+                    "UPDATE file_metadata SET content_hash = ?, hash_algo = ? "
+                    "WHERE entity_id = ?",
+                    (content_hash, hash_algo, entity_id),
+                )
 
     def get_chunk(self, chunk_id: int) -> Optional[Chunk]:
         row = self._read_one(

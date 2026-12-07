@@ -166,6 +166,9 @@ class IndexingServiceConfig:
     # Embed new/changed chunks after a scan when an embedder is configured
     embed_on_scan: bool = True
 
+    # PC knowledge graph database
+    graph_db_path: str = "~/.openjarvis/knowledge_graph.db"
+
 
 @dataclass(slots=True)
 class SecurityPolicyConfig:

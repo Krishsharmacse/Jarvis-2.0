@@ -622,6 +622,39 @@ class SearchDocumentsTool(PolicyEnforcingTool):
                 success=False,
             )
 
+        # Indexed content first; regex and unknown patterns still walk live.
+        if not use_regex:
+            from .graph_bridge import open_graph_store, search_content
+
+            with open_graph_store() as graph:
+                if graph is not None:
+                    hits = search_content(
+                        graph,
+                        pattern,
+                        root=str(root),
+                        extensions=extensions,
+                        limit=max_results,
+                    )
+                    if hits:
+                        output_lines = [
+                            f"Found {len(hits)} indexed match(es) for "
+                            f"'{pattern}' in documents:"
+                        ]
+                        for hit in hits:
+                            snippet = (hit["snippet"] or "").replace("\n", " ")
+                            output_lines.append(f"  {hit['path']}: {snippet}")
+                        return ToolResult(
+                            tool_name="search_documents",
+                            content="\n".join(output_lines),
+                            success=True,
+                            metadata={
+                                "pattern": pattern,
+                                "count": len(hits),
+                                "results": hits,
+                                "source": "graph",
+                            },
+                        )
+
         # Compile regex
         flags = 0 if case_sensitive else re.IGNORECASE
         if use_regex:
@@ -645,6 +678,7 @@ class SearchDocumentsTool(PolicyEnforcingTool):
         files_searched = 0
 
         def _search_dir(current: Path, depth: int):
+            nonlocal files_searched
             if depth > 5:  # Limit depth for document search
                 return
             try:
