@@ -61,6 +61,7 @@ class KnowledgeGraphMemory:
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+        self._conn.execute("PRAGMA foreign_keys = ON")
         self._create_tables()
 
     def _create_tables(self) -> None:
@@ -160,11 +161,18 @@ class KnowledgeGraphMemory:
     def add_entity(self, entity: Entity) -> None:
         """Add or update an entity."""
         ts = entity.created_at or time.time()
+        # Upsert rather than INSERT OR REPLACE: REPLACE deletes the old row
+        # first, which would cascade-delete graph children (chunks, metadata,
+        # edges) when the same entity is written twice.
         self._conn.execute(
-            "INSERT OR REPLACE INTO entities"
+            "INSERT INTO entities"
             " (entity_id, entity_type, name,"
             " properties, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(entity_id) DO UPDATE SET "
+            " entity_type = excluded.entity_type,"
+            " name = excluded.name,"
+            " properties = excluded.properties",
             (
                 entity.entity_id,
                 entity.entity_type,
@@ -195,20 +203,34 @@ class KnowledgeGraphMemory:
     def add_relation(self, relation: Relation) -> None:
         """Add a relation between two entities."""
         ts = relation.created_at or time.time()
-        self._conn.execute(
-            "INSERT INTO relations"
-            " (source_id, target_id, relation_type,"
-            " weight, properties, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+        # Idempotent with or without the v1 unique edge index: update the
+        # existing edge first, insert only when it does not exist.
+        cursor = self._conn.execute(
+            "UPDATE relations SET weight = ?, properties = ? "
+            "WHERE source_id = ? AND target_id = ? AND relation_type = ?",
             (
+                relation.weight,
+                json.dumps(relation.properties),
                 relation.source_id,
                 relation.target_id,
                 relation.relation_type,
-                relation.weight,
-                json.dumps(relation.properties),
-                ts,
             ),
         )
+        if cursor.rowcount == 0:
+            self._conn.execute(
+                "INSERT INTO relations"
+                " (source_id, target_id, relation_type,"
+                " weight, properties, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    relation.source_id,
+                    relation.target_id,
+                    relation.relation_type,
+                    relation.weight,
+                    json.dumps(relation.properties),
+                    ts,
+                ),
+            )
         self._conn.commit()
 
     def neighbors(
