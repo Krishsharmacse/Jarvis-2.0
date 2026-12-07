@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     # top level.
     from openjarvis.mining._stubs import MiningConfig
 
+# Import PCIntelligenceConfig for JarvisConfig type annotation
+from openjarvis.pc_intelligence.config import PCIntelligenceConfig
+
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:
@@ -1807,6 +1810,7 @@ class JarvisConfig:
     digest: DigestConfig = field(default_factory=DigestConfig)
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
     mining: Optional["MiningConfig"] = None
+    pc_intelligence: PCIntelligenceConfig = field(default_factory=PCIntelligenceConfig)
 
     @property
     def _config_dir(self) -> Path:
@@ -2136,6 +2140,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "system_prompt",
             "compression",
             "skills",
+            "pc_intelligence",
         )
         for section_name in top_sections:
             if section_name in data:

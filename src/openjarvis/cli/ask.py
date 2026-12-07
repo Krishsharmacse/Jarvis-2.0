@@ -300,6 +300,33 @@ _MEMORY_TOOLS = frozenset(
 )
 _CHANNEL_TOOLS = frozenset({"channel_send", "channel_list", "channel_status"})
 
+# PC Intelligence tools that need config
+_PC_FILESYSTEM_TOOLS = frozenset({
+    "find_file", "find_folder", "search_files", "list_directory",
+    "get_file_metadata", "get_recent_files", "find_large_files",
+    "find_duplicate_files", "get_directory_tree",
+})
+_PC_PROJECT_TOOLS = frozenset({
+    "detect_projects", "inspect_project", "analyze_dependencies",
+    "identify_entry_points", "inspect_git_repository",
+    "generate_project_summary", "explain_project_architecture",
+})
+_PC_DOCUMENT_TOOLS = frozenset({
+    "read_document", "search_documents", "summarize_document", "analyze_log_file",
+})
+_PC_SEMANTIC_TOOLS = frozenset({
+    "semantic_search", "index_directory", "get_index_stats", "rebuild_index",
+})
+_PC_MONITORING_TOOLS = frozenset({
+    "get_system_info", "get_cpu_usage", "get_memory_usage", "get_disk_usage",
+    "get_running_processes", "get_network_status", "get_battery_status",
+    "get_system_health",
+})
+_PC_INTELLIGENCE_TOOLS = (
+    _PC_FILESYSTEM_TOOLS | _PC_PROJECT_TOOLS | _PC_DOCUMENT_TOOLS |
+    _PC_SEMANTIC_TOOLS | _PC_MONITORING_TOOLS
+)
+
 
 def _build_tools(
     tool_names: list[str],
@@ -359,6 +386,28 @@ def _build_tools(
             from openjarvis.tools._paths import file_tool_kwargs
 
             tools.append(tool_cls(**file_tool_kwargs(name, config)))
+        elif name in _PC_INTELLIGENCE_TOOLS:
+            # PC Intelligence tools - create tool and inject config
+            try:
+                from openjarvis.pc_intelligence.config import load_pc_intelligence_config
+                pc_config = load_pc_intelligence_config(
+                    getattr(config, 'pc_intelligence', None)
+                )
+                
+                tool = tool_cls()
+                if name in _PC_FILESYSTEM_TOOLS:
+                    tool._config = pc_config.filesystem
+                elif name in _PC_PROJECT_TOOLS:
+                    tool._config = pc_config.project
+                elif name in _PC_DOCUMENT_TOOLS:
+                    tool._config = pc_config.document
+                elif name in _PC_SEMANTIC_TOOLS:
+                    tool._config = pc_config.semantic
+                elif name in _PC_MONITORING_TOOLS:
+                    tool._config = pc_config.monitoring
+                tools.append(tool)
+            except Exception:
+                tools.append(tool_cls())
         else:
             tools.append(tool_cls())
     return tools

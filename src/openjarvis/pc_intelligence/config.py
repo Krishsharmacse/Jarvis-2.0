@@ -1,0 +1,185 @@
+"""PC Intelligence configuration dataclasses."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+
+@dataclass(slots=True)
+class FilesystemSearchConfig:
+    """Configuration for filesystem search operations."""
+
+    # Directories and patterns to exclude from search
+    search_exclusions: List[str] = field(default_factory=lambda: [
+        "node_modules", ".git", ".venv", "__pycache__",
+        "*.pyc", "*.pyo", "*.pyd", ".DS_Store",
+        "Thumbs.db", "*.log", "*.tmp", "*.temp",
+        "AppData/Local/Temp", "Windows/Temp",
+        "Program Files", "Program Files (x86)",
+        "System Volume Information", "$Recycle.Bin",
+        ".pytest_cache", ".mypy_cache", ".ruff_cache",
+        "dist", "build", "*.egg-info", ".coverage",
+        "htmlcov", ".tox", ".nox", "venv", "env",
+        ".vscode", ".idea", "*.swp", "*.swo",
+    ])
+
+    # Maximum directory traversal depth
+    max_search_depth: int = 10
+
+    # Maximum number of results to return
+    max_search_results: int = 100
+
+    # Timeout for search operations (seconds)
+    search_timeout_seconds: int = 30
+
+    # Allowed root directories for search (empty = use config security.allowed_dirs)
+    allowed_search_roots: List[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class ProjectDetectionConfig:
+    """Configuration for project detection."""
+
+    # Directories to scan for projects
+    project_scan_dirs: List[str] = field(default_factory=lambda: [
+        "~/Desktop", "~/Documents", "~/Downloads",
+        "~/Projects", "~/dev", "~/code", "~/workspace"
+    ])
+
+    # Enable automatic project detection
+    project_detection_enabled: bool = True
+
+    # Maximum depth for project scanning
+    max_project_scan_depth: int = 5
+
+    # Minimum files to consider a directory a project
+    min_project_files: int = 3
+
+
+@dataclass(slots=True)
+class DocumentParsingConfig:
+    """Configuration for document parsing."""
+
+    # Enable document parsers
+    document_parsers_enabled: bool = True
+
+    # Maximum document size to parse (MB)
+    max_document_size_mb: int = 50
+
+    # Text chunking for large documents
+    document_chunk_size: int = 1000
+    document_chunk_overlap: int = 200
+
+    # Supported extensions for parsing
+    supported_extensions: List[str] = field(default_factory=lambda: [
+        ".pdf", ".docx", ".doc", ".txt", ".md", ".rst",
+        ".csv", ".xlsx", ".xls", ".json", ".yaml", ".yml",
+        ".xml", ".log", ".py", ".js", ".ts", ".jsx", ".tsx",
+        ".java", ".cpp", ".c", ".h", ".hpp", ".cs",
+        ".go", ".rs", ".rb", ".php", ".swift", ".kt",
+        ".sql", ".html", ".htm", ".css", ".scss", ".sass",
+        ".env", ".env.example", ".config", ".ini", ".cfg",
+        ".toml", ".sh", ".bat", ".ps1", ".dockerfile",
+    ])
+
+
+@dataclass(slots=True)
+class SemanticSearchConfig:
+    """Configuration for semantic search."""
+
+    # Enable semantic search
+    semantic_search_enabled: bool = True
+
+    # Embedding model to use
+    embedding_model: str = "all-MiniLM-L6-v2"
+
+    # Batch size for embedding generation
+    embedding_batch_size: int = 32
+
+    # FAISS index file path
+    faiss_index_path: str = "~/.openjarvis/semantic_index.faiss"
+
+    # SQLite metadata database path
+    metadata_db_path: str = "~/.openjarvis/semantic_metadata.db"
+
+    # Auto-index on startup
+    auto_index_on_startup: bool = False
+
+    # Incremental index update interval (minutes)
+    incremental_index_interval_minutes: int = 60
+
+    # Maximum results for semantic search
+    max_semantic_results: int = 20
+
+    # Similarity threshold (0-1)
+    similarity_threshold: float = 0.3
+
+
+@dataclass(slots=True)
+class SystemMonitoringConfig:
+    """Configuration for system monitoring."""
+
+    # Enable system monitoring
+    monitoring_enabled: bool = True
+
+    # Maximum processes to return in listings
+    process_limit: int = 20
+
+    # Update interval for cached metrics (seconds)
+    cache_ttl_seconds: int = 5
+
+
+@dataclass(slots=True)
+class IndexingServiceConfig:
+    """Configuration for background indexing service."""
+
+    # Enable background indexing service
+    indexing_service_enabled: bool = False
+
+    # Cron schedule for incremental updates
+    indexing_schedule: str = "0 */6 * * *"  # Every 6 hours
+
+    # Directories to index (relative to user home or absolute)
+    index_directories: List[str] = field(default_factory=lambda: [
+        "~/Desktop", "~/Documents", "~/Downloads",
+        "~/Projects", "~/dev", "~/code"
+    ])
+
+    # Maximum files to index per batch
+    batch_size: int = 100
+
+    # CPU throttle (0-100, percentage of CPU to use)
+    cpu_throttle_percent: int = 50
+
+
+@dataclass(slots=True)
+class PCIntelligenceConfig:
+    """Main configuration for PC Intelligence subsystem."""
+
+    filesystem: FilesystemSearchConfig = field(default_factory=FilesystemSearchConfig)
+    project: ProjectDetectionConfig = field(default_factory=ProjectDetectionConfig)
+    document: DocumentParsingConfig = field(default_factory=DocumentParsingConfig)
+    semantic: SemanticSearchConfig = field(default_factory=SemanticSearchConfig)
+    monitoring: SystemMonitoringConfig = field(default_factory=SystemMonitoringConfig)
+    indexing: IndexingServiceConfig = field(default_factory=IndexingServiceConfig)
+
+
+def load_pc_intelligence_config(config_dict: dict | PCIntelligenceConfig | None = None) -> PCIntelligenceConfig:
+    """Load PC Intelligence configuration from dict, PCIntelligenceConfig, or defaults."""
+    if config_dict is None:
+        return PCIntelligenceConfig()
+    
+    # If it's already a PCIntelligenceConfig, return it directly
+    if isinstance(config_dict, PCIntelligenceConfig):
+        return config_dict
+    
+    # Otherwise, assume it's a dict
+    return PCIntelligenceConfig(
+        filesystem=FilesystemSearchConfig(**config_dict.get("filesystem", {})),
+        project=ProjectDetectionConfig(**config_dict.get("project", {})),
+        document=DocumentParsingConfig(**config_dict.get("document", {})),
+        semantic=SemanticSearchConfig(**config_dict.get("semantic", {})),
+        monitoring=SystemMonitoringConfig(**config_dict.get("monitoring", {})),
+        indexing=IndexingServiceConfig(**config_dict.get("indexing", {})),
+    )

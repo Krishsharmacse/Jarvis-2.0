@@ -50,11 +50,21 @@ _BUILTIN_TOOL_MODULES = (
     "browser",
     "browser_axtree",
     "proactive_tools",
+    # PC Intelligence tools
+    "openjarvis.pc_intelligence.tools.filesystem",
+    "openjarvis.pc_intelligence.tools.project",
+    "openjarvis.pc_intelligence.tools.document",
+    "openjarvis.pc_intelligence.tools.semantic",
+    "openjarvis.pc_intelligence.tools.monitoring",
 )
 
 for _name in _BUILTIN_TOOL_MODULES:
     try:
-        importlib.import_module(f"openjarvis.tools.{_name}")
+        # Handle absolute imports (starting with openjarvis.) vs relative tool modules
+        if _name.startswith("openjarvis."):
+            importlib.import_module(_name)
+        else:
+            importlib.import_module(f"openjarvis.tools.{_name}")
     except ImportError as _exc:
         logger.debug("Optional tool %s not loaded: %s", _name, _exc)
 
