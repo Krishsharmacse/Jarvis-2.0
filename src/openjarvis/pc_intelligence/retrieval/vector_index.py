@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -30,6 +31,7 @@ class VectorIndex:
         self.dim = int(dim)
         self._index = None
         self._lock = threading.RLock()
+        self.last_used = time.time()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -43,6 +45,7 @@ class VectorIndex:
         return faiss
 
     def _ensure(self, dim: int = 0):
+        self.last_used = time.time()
         if self._index is not None:
             return self._index
         faiss = self._load_faiss()
@@ -101,6 +104,7 @@ class VectorIndex:
         with self._lock:
             import numpy as np
 
+            self.last_used = time.time()
             query = np.asarray([vector], dtype="float32")
             limit = min(max(1, k), int(self._index.ntotal))
             scores, ids = self._index.search(query, limit)
@@ -126,6 +130,28 @@ class VectorIndex:
             if self.path.exists():
                 self.path.unlink()
             self._index = self._load_faiss().IndexFlatIP(self.dim)
+
+    def release(self) -> None:
+        """Drop the in-memory FAISS handle; the file and SQLite stay intact."""
+        with self._lock:
+            self._index = None
+
+
+def release_idle_indexes(
+    max_idle_seconds: float = 300.0, *, now: Optional[float] = None
+) -> int:
+    """Release FAISS handles that have not been used for *max_idle_seconds*."""
+    current = time.time() if now is None else now
+    released = 0
+    with _INDEX_LOCK:
+        for index in _INDEX_CACHE.values():
+            if (
+                index._index is not None
+                and current - index.last_used >= max_idle_seconds
+            ):
+                index.release()
+                released += 1
+    return released
 
 
 def get_index(path: str | Path, dim: int = 0) -> VectorIndex:
@@ -257,5 +283,6 @@ __all__ = [
     "get_index",
     "index_chunks",
     "rebuild_index",
+    "release_idle_indexes",
     "search_index",
 ]

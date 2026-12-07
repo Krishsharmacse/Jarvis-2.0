@@ -324,6 +324,11 @@ class FindFileTool(PolicyEnforcingTool):
                             "results": results,
                             "source": "graph",
                             "truncated": len(results) >= max_results,
+                            "warnings": (
+                                [f"limited to {max_results} results"]
+                                if len(results) >= max_results
+                                else []
+                            ),
                         },
                     )
 
@@ -473,6 +478,12 @@ class FindFolderTool(PolicyEnforcingTool):
                             "count": len(results),
                             "results": results,
                             "source": "graph",
+                            "truncated": len(results) >= max_results,
+                            "warnings": (
+                                [f"limited to {max_results} results"]
+                                if len(results) >= max_results
+                                else []
+                            ),
                         },
                     )
 
@@ -667,6 +678,12 @@ class SearchFilesTool(PolicyEnforcingTool):
                                 "count": len(hits),
                                 "results": hits,
                                 "source": "graph",
+                                "truncated": len(hits) >= max_results,
+                                "warnings": (
+                                    [f"limited to {max_results} results"]
+                                    if len(hits) >= max_results
+                                    else []
+                                ),
                             },
                         )
 
@@ -991,6 +1008,12 @@ class ListDirectoryTool(PolicyEnforcingTool):
                 "total_files": len(files),
                 "results": results,
                 "source": source,
+                "truncated": len(results) >= 1000,
+                "warnings": (
+                    ["listing limited to 1000 entries"]
+                    if len(results) >= 1000
+                    else []
+                ),
             },
         )
 
@@ -1209,6 +1232,12 @@ class GetRecentFilesTool(PolicyEnforcingTool):
                             "count": len(graph_results),
                             "results": graph_results,
                             "source": "graph",
+                            "truncated": len(graph_results) >= limit,
+                            "warnings": (
+                                [f"limited to {limit} results"]
+                                if len(graph_results) >= limit
+                                else []
+                            ),
                         },
                     )
 
@@ -1357,6 +1386,12 @@ class FindLargeFilesTool(PolicyEnforcingTool):
                             "count": len(graph_results),
                             "results": graph_results,
                             "source": "graph",
+                            "truncated": len(graph_results) >= limit,
+                            "warnings": (
+                                [f"limited to {limit} results"]
+                                if len(graph_results) >= limit
+                                else []
+                            ),
                         },
                     )
 
@@ -1483,6 +1518,12 @@ class FindDuplicateFilesTool(PolicyEnforcingTool):
                             "count": len(groups),
                             "groups": groups,
                             "source": "graph",
+                            "truncated": len(groups) >= limit,
+                            "warnings": (
+                                [f"limited to {limit} groups"]
+                                if len(groups) >= limit
+                                else []
+                            ),
                         },
                     )
 
@@ -1663,6 +1704,12 @@ class GetDirectoryTreeTool(PolicyEnforcingTool):
                             "path": str(path),
                             "max_depth": max_depth,
                             "source": "graph",
+                            "truncated": len(nodes) >= 1000,
+                            "warnings": (
+                                ["tree limited to 1000 entries"]
+                                if len(nodes) >= 1000
+                                else []
+                            ),
                         },
                     )
 

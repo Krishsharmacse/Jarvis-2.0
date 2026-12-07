@@ -664,6 +664,8 @@ class IndexDirectoryTool(PolicyEnforcingTool):
                 output_lines.append(
                     f"Partial scan: {report.scan.stop_reason}"
                 )
+            for warning in report.scan.warnings:
+                output_lines.append(f"Warning: {warning}")
 
             return ToolResult(
                 tool_name="index_directory",
@@ -685,6 +687,7 @@ class IndexDirectoryTool(PolicyEnforcingTool):
                     "total_chunks": stats["chunks_total"],
                     "truncated": report.scan.truncated,
                     "stop_reason": report.scan.stop_reason,
+                    "warnings": list(report.scan.warnings),
                     "source": "graph",
                 },
             )

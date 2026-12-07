@@ -136,6 +136,16 @@ DEFAULT_EXCLUDED_FRAGMENTS = tuple(
 )
 
 
+def _rss_mb() -> float:
+    """Resident set size in MiB; ``0`` when psutil is unavailable."""
+    try:
+        import psutil
+
+        return psutil.Process().memory_info().rss / (1024 * 1024)
+    except Exception:  # noqa: BLE001 - the guard is best-effort
+        return 0.0
+
+
 @dataclass(slots=True)
 class ScanOptions:
     max_depth: int = 10
@@ -143,6 +153,7 @@ class ScanOptions:
     max_seconds: float = 60.0
     max_index_bytes: int = 8_388_608
     max_read_bytes: int = 33_554_432
+    max_rss_mb: int = 1_500
     checkpoint_every: int = 200
     store_denied_paths: bool = True
     content_extensions: frozenset[str] = field(
@@ -180,12 +191,29 @@ class ScanOptions:
         max_depth = max(
             1, min(int(filesystem.max_search_depth), int(security.max_scan_depth))
         )
+        max_seconds = max(0.1, float(security.max_scan_seconds))
+        max_index_bytes = max(0, int(security.max_index_bytes))
+        max_read_bytes = max(0, int(security.max_read_bytes))
+        max_rss_mb = 1_500
+
+        limits = getattr(pc_config, "limits", None)
+        if limits is not None:
+            max_seconds = min(max_seconds, max(0.1, float(limits.max_scan_seconds)))
+            max_index_bytes = min(
+                max_index_bytes, max(0, int(limits.max_index_file_bytes))
+            )
+            max_read_bytes = min(
+                max_read_bytes, max(0, int(limits.max_file_bytes))
+            )
+            max_rss_mb = max(0, int(limits.max_rss_mb))
+
         return cls(
             max_depth=max_depth,
             max_files=max(1, int(security.max_scan_files)),
-            max_seconds=max(0.1, float(security.max_scan_seconds)),
-            max_index_bytes=max(0, int(security.max_index_bytes)),
-            max_read_bytes=max(0, int(security.max_read_bytes)),
+            max_seconds=max_seconds,
+            max_index_bytes=max_index_bytes,
+            max_read_bytes=max_read_bytes,
+            max_rss_mb=max_rss_mb,
             store_denied_paths=bool(security.store_denied_paths),
             excluded_names=frozenset(names),
             excluded_globs=tuple(globs),
@@ -213,6 +241,7 @@ class ScanReport:
     stop_reason: str = "completed"
     elapsed_seconds: float = 0.0
     previous_cursor: str = ""
+    warnings: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -234,6 +263,7 @@ class ScanReport:
             "stop_reason": self.stop_reason,
             "elapsed_seconds": round(self.elapsed_seconds, 3),
             "previous_cursor": self.previous_cursor,
+            "warnings": list(self.warnings),
         }
 
 
@@ -328,8 +358,14 @@ class Scanner:
                 reason = self._walk_root(root, report, cancel_event)
                 if reason is not None:
                     report.stop_reason = reason
-                    report.truncated = reason in ("timeout", "max_files")
+                    report.truncated = reason in ("timeout", "max_files", "max_rss")
                     report.cancelled = reason == "cancelled"
+                    if report.truncated:
+                        report.warnings.append(
+                            f"scan stopped early ({reason}); results are partial"
+                        )
+                    elif reason == "cancelled":
+                        report.warnings.append("scan cancelled; results are partial")
                     break
         finally:
             report.elapsed_seconds = time.monotonic() - self._start
@@ -722,6 +758,8 @@ class Scanner:
             return "timeout"
         if report.files_seen >= self.options.max_files:
             return "max_files"
+        if self.options.max_rss_mb and _rss_mb() >= self.options.max_rss_mb:
+            return "max_rss"
         return None
 
     def _checkpoint(self, current: Path, report: ScanReport) -> None:

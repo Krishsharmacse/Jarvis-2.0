@@ -15,7 +15,10 @@ from typing import Iterator, Optional, Tuple
 
 from openjarvis.pc_intelligence.graph import GraphStore
 from openjarvis.pc_intelligence.retrieval.embeddings import build_embedder
-from openjarvis.pc_intelligence.retrieval.vector_index import get_index
+from openjarvis.pc_intelligence.retrieval.vector_index import (
+    get_index,
+    release_idle_indexes,
+)
 
 
 def load_config():
@@ -67,6 +70,9 @@ def graph_runtime(
     if require_existing and not path.exists():
         yield None
         return
+
+    # Drop FAISS handles that have been idle; SQLite is authoritative.
+    release_idle_indexes()
 
     store = GraphStore(path)
     embedder = None

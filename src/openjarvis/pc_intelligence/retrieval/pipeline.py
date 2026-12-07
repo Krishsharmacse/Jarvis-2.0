@@ -146,8 +146,20 @@ class RetrievalPipeline:
         if not hints.normalized:
             return PipelineResult(query=query, hints=hints)
 
-        limit = max(1, min(limit or self.config.max_results, 200))
         warnings: List[str] = []
+        requested = limit
+        limit = max(
+            1,
+            min(
+                limit or self.config.max_results,
+                int(self.config.max_results),
+                200,
+            ),
+        )
+        if requested is not None and requested > limit:
+            warnings.append(
+                f"result limit capped at {limit} (requested {requested})"
+            )
 
         seeds = self._resolve_seeds(hints)
         hybrid_result = self.hybrid.search(
