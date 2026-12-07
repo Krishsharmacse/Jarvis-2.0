@@ -10,6 +10,13 @@ from .embeddings import (
     build_embedder,
 )
 from .hybrid import HybridHit, HybridResult, HybridSearch
+from .pipeline import (
+    Evidence,
+    PipelineResult,
+    RelationshipEvidence,
+    RetrievalPipeline,
+)
+from .query_understanding import QueryHints, normalize_query, understand_query
 from .vector_index import (
     VectorIndex,
     VectorIndexError,
@@ -28,6 +35,13 @@ __all__ = [
     "HybridHit",
     "HybridResult",
     "HybridSearch",
+    "Evidence",
+    "PipelineResult",
+    "RelationshipEvidence",
+    "RetrievalPipeline",
+    "QueryHints",
+    "normalize_query",
+    "understand_query",
     "VectorIndex",
     "VectorIndexError",
     "get_index",
