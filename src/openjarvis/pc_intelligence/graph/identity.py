@@ -37,6 +37,29 @@ def path_hash(path: PathLike) -> str:
     return hashlib.sha1(canonical_path(path).encode("utf-8")).hexdigest()
 
 
+def normalize_root(path: PathLike) -> str:
+    """Canonical root form without a trailing separator (except drive roots)."""
+    root = canonical_path(path)
+    if len(root) > 3:
+        root = root.rstrip(os.sep)
+    return root
+
+
+def is_within(path: PathLike, root: PathLike) -> bool:
+    """Return True when *path* is *root* or a descendant of it.
+
+    Both values are canonicalised first, so ``..`` segments and Windows case
+    differences cannot escape the comparison.
+    """
+    candidate = canonical_path(path)
+    boundary = normalize_root(root)
+    if candidate == boundary:
+        return True
+    if boundary.endswith(os.sep):
+        return candidate.startswith(boundary)
+    return candidate.startswith(boundary + os.sep)
+
+
 def _short_hash(value: str, length: int = 20) -> str:
     return hashlib.sha1(value.encode("utf-8")).hexdigest()[:length]
 
@@ -89,6 +112,8 @@ __all__ = [
     "canonical_path",
     "display_path",
     "path_hash",
+    "normalize_root",
+    "is_within",
     "file_entity_id",
     "project_entity_id",
     "drive_entity_id",

@@ -678,6 +678,240 @@ class GraphStore:
         )
         return [self._row_to_entity(row) for row in rows]
 
+    def get_file_hash(self, entity_id: str) -> Optional[sqlite3.Row]:
+        return self._read_one(
+            "SELECT * FROM file_hashes WHERE entity_id = ?", (entity_id,)
+        )
+
+    def set_file_hash(
+        self,
+        entity_id: str,
+        *,
+        size_bytes: Optional[int] = None,
+        mtime: Optional[float] = None,
+        quick_hash: Optional[str] = None,
+        content_hash: Optional[str] = None,
+        hash_algo: str = "sha256",
+    ) -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO file_hashes (entity_id, size_bytes, mtime, "
+                "quick_hash, content_hash, hash_algo, hashed_at) "
+                "VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT(entity_id) DO UPDATE SET "
+                "size_bytes = excluded.size_bytes, mtime = excluded.mtime, "
+                "quick_hash = excluded.quick_hash, "
+                "content_hash = excluded.content_hash, "
+                "hash_algo = excluded.hash_algo, "
+                "hashed_at = excluded.hashed_at",
+                (
+                    entity_id,
+                    size_bytes,
+                    mtime,
+                    quick_hash,
+                    content_hash,
+                    hash_algo,
+                    time.time(),
+                ),
+            )
+
+    def get_chunk(self, chunk_id: int) -> Optional[Chunk]:
+        row = self._read_one(
+            "SELECT * FROM document_chunks WHERE id = ?", (chunk_id,)
+        )
+        return self._row_to_chunk(row) if row else None
+
+    def get_chunk_by_index(
+        self, entity_id: str, chunk_index: int
+    ) -> Optional[Chunk]:
+        row = self._read_one(
+            "SELECT * FROM document_chunks WHERE entity_id = ? "
+            "AND chunk_index = ?",
+            (entity_id, chunk_index),
+        )
+        return self._row_to_chunk(row) if row else None
+
+    def sync_chunks(
+        self, entity_id: str, chunks: Sequence[Chunk | Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """Reconcile chunks for one entity, preserving unchanged rows.
+
+        Chunk identity is ``(entity_id, chunk_index)`` plus the text hash. An
+        unchanged chunk keeps its row id (and therefore any embedding); a
+        changed chunk keeps its index but loses its embedding so it is
+        re-embedded on the next pass.
+        """
+        normalised = [self._coerce_chunk(entity_id, chunk) for chunk in chunks]
+        incoming: Dict[int, Chunk] = {
+            chunk.chunk_index: chunk for chunk in normalised
+        }
+        rows = self._read(
+            "SELECT id, chunk_index, text, content_hash FROM document_chunks "
+            "WHERE entity_id = ?",
+            (entity_id,),
+        )
+        existing = {int(row["chunk_index"]): row for row in rows}
+
+        added = updated = unchanged = removed = 0
+        changed_chunk_ids: List[int] = []
+
+        with self._tx() as conn:
+            for index, chunk in incoming.items():
+                digest = chunk.content_hash or hashlib.sha1(
+                    chunk.text.encode("utf-8")
+                ).hexdigest()
+                row = existing.get(index)
+                if row is not None and row["content_hash"] == digest:
+                    unchanged += 1
+                    continue
+                if row is not None:
+                    conn.execute(
+                        "DELETE FROM entity_embeddings WHERE chunk_id = ?",
+                        (row["id"],),
+                    )
+                    conn.execute(
+                        "UPDATE document_chunks SET text = ?, start_char = ?, "
+                        "end_char = ?, start_line = ?, end_line = ?, "
+                        "token_count = ?, content_hash = ? WHERE id = ?",
+                        (
+                            chunk.text,
+                            chunk.start_char,
+                            chunk.end_char,
+                            chunk.start_line,
+                            chunk.end_line,
+                            chunk.token_count,
+                            digest,
+                            row["id"],
+                        ),
+                    )
+                    updated += 1
+                    changed_chunk_ids.append(int(row["id"]))
+                else:
+                    cursor = conn.execute(
+                        "INSERT INTO document_chunks ("
+                        "entity_id, chunk_index, text, start_char, end_char, "
+                        "start_line, end_line, token_count, content_hash"
+                        ") VALUES (?,?,?,?,?,?,?,?,?)",
+                        (
+                            entity_id,
+                            index,
+                            chunk.text,
+                            chunk.start_char,
+                            chunk.end_char,
+                            chunk.start_line,
+                            chunk.end_line,
+                            chunk.token_count,
+                            digest,
+                        ),
+                    )
+                    added += 1
+                    changed_chunk_ids.append(int(cursor.lastrowid))
+
+            for index, row in existing.items():
+                if index not in incoming:
+                    conn.execute(
+                        "DELETE FROM entity_embeddings WHERE chunk_id = ?",
+                        (row["id"],),
+                    )
+                    conn.execute(
+                        "DELETE FROM document_chunks WHERE id = ?", (row["id"],)
+                    )
+                    removed += 1
+
+            conn.execute(
+                "UPDATE file_metadata SET index_status = 'content', "
+                "last_indexed = ? WHERE entity_id = ?",
+                (time.time(), entity_id),
+            )
+
+        return {
+            "added": added,
+            "updated": updated,
+            "unchanged": unchanged,
+            "removed": removed,
+            "changed_chunk_ids": changed_chunk_ids,
+        }
+
+    def get_embedding_by_vector_id(self, vector_id: int) -> Optional[sqlite3.Row]:
+        return self._read_one(
+            "SELECT * FROM entity_embeddings WHERE vector_id = ?", (vector_id,)
+        )
+
+    def get_embedding_for_chunk(
+        self, chunk_id: int, model: str
+    ) -> Optional[sqlite3.Row]:
+        return self._read_one(
+            "SELECT * FROM entity_embeddings WHERE chunk_id = ? AND model = ?",
+            (chunk_id, model),
+        )
+
+    def get_embeddings_for_entity(
+        self, entity_id: str, *, model: Optional[str] = None
+    ) -> List[sqlite3.Row]:
+        if model is None:
+            return self._read(
+                "SELECT * FROM entity_embeddings WHERE entity_id = ? "
+                "ORDER BY id",
+                (entity_id,),
+            )
+        return self._read(
+            "SELECT * FROM entity_embeddings WHERE entity_id = ? AND model = ? "
+            "ORDER BY id",
+            (entity_id, model),
+        )
+
+    def get_pending_embedding_rows(self, *, limit: int = 1000) -> List[sqlite3.Row]:
+        return self._read(
+            "SELECT * FROM entity_embeddings WHERE vector_id = -1 "
+            "ORDER BY id LIMIT ?",
+            (max(1, limit),),
+        )
+
+    def delete_embeddings_for_entity(self, entity_id: str) -> int:
+        with self._tx() as conn:
+            cursor = conn.execute(
+                "DELETE FROM entity_embeddings WHERE entity_id = ?",
+                (entity_id,),
+            )
+        return int(cursor.rowcount or 0)
+
+    def mark_missing(self, root: str, *, scanned_before: float) -> List[str]:
+        """Mark files under *root* that this scan did not see as missing.
+
+        Their chunks and embeddings are removed immediately so full-text and
+        vector search stop returning deleted content.
+        """
+        boundary = identity.normalize_root(root)
+        rows = self._read(
+            "SELECT e.entity_id FROM entities e "
+            "JOIN file_metadata m ON m.entity_id = e.entity_id "
+            "WHERE e.entity_type = 'file' "
+            "AND (e.canonical_path = ? OR e.canonical_path LIKE ?) "
+            "AND m.index_status != 'missing' "
+            "AND (m.last_scanned IS NULL OR m.last_scanned < ?)",
+            (boundary, boundary + os.sep + "%", scanned_before),
+        )
+        ids = [row["entity_id"] for row in rows]
+        if not ids:
+            return []
+        with self._tx() as conn:
+            for entity_id in ids:
+                conn.execute(
+                    "DELETE FROM entity_embeddings WHERE entity_id = ?",
+                    (entity_id,),
+                )
+                conn.execute(
+                    "DELETE FROM document_chunks WHERE entity_id = ?",
+                    (entity_id,),
+                )
+                conn.execute(
+                    "UPDATE file_metadata SET index_status = 'missing', "
+                    "access_status = 'missing', last_indexed = NULL "
+                    "WHERE entity_id = ?",
+                    (entity_id,),
+                )
+        return ids
+
     # -- chunks and full-text ---------------------------------------------
 
     def replace_chunks(
@@ -885,10 +1119,41 @@ class GraphStore:
                 (vector_id, embedding_id),
             )
 
+    def iter_chunks_for_index(
+        self, *, limit: int = 100_000, offset: int = 0
+    ) -> List[sqlite3.Row]:
+        """Chunks that policy allowed and that still exist on disk."""
+        return self._read(
+            "SELECT c.*, e.name AS entity_name, e.canonical_path, "
+            "e.properties AS entity_properties, m.modified_at "
+            "FROM document_chunks c "
+            "JOIN entities e ON e.entity_id = c.entity_id "
+            "LEFT JOIN file_metadata m ON m.entity_id = c.entity_id "
+            "WHERE e.namespace = 'pc' "
+            "AND (m.access_status IS NULL OR m.access_status = 'ok') "
+            "AND (m.index_status IS NULL OR m.index_status IN "
+            "('content', 'embedded')) "
+            "ORDER BY c.entity_id, c.chunk_index "
+            "LIMIT ? OFFSET ?",
+            (max(1, limit), max(0, offset)),
+        )
+
+    def clear_embeddings(self, *, model: Optional[str] = None) -> int:
+        with self._tx() as conn:
+            if model is None:
+                cursor = conn.execute("DELETE FROM entity_embeddings")
+            else:
+                cursor = conn.execute(
+                    "DELETE FROM entity_embeddings WHERE model = ?", (model,)
+                )
+        return int(cursor.rowcount or 0)
+
     # -- scan state --------------------------------------------------------
 
-    def begin_scan(self, *, root: Optional[str] = None) -> str:
-        scan_id = uuid.uuid4().hex
+    def begin_scan(
+        self, *, root: Optional[str] = None, scan_id: Optional[str] = None
+    ) -> str:
+        scan_id = scan_id or uuid.uuid4().hex
         now = time.time()
         self.set_index_state("scan_id", scan_id)
         self.set_index_state("scan_started", str(now))
@@ -1117,6 +1382,21 @@ class GraphStore:
         data = dict(chunk)
         data["entity_id"] = entity_id
         return Chunk(**data)
+
+    @staticmethod
+    def _row_to_chunk(row: sqlite3.Row) -> Chunk:
+        return Chunk(
+            id=row["id"],
+            entity_id=row["entity_id"],
+            chunk_index=row["chunk_index"],
+            text=row["text"],
+            start_char=row["start_char"],
+            end_char=row["end_char"],
+            start_line=row["start_line"],
+            end_line=row["end_line"],
+            token_count=row["token_count"],
+            content_hash=row["content_hash"],
+        )
 
     @staticmethod
     def _row_to_entity(row: sqlite3.Row) -> Entity:

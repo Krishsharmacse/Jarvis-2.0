@@ -33,11 +33,15 @@ class GraphNotFoundError(GraphError):
 
 
 class GraphDeniedError(GraphError):
-    """The operation was refused by policy.
+    """The operation was refused by policy."""
 
-    Phase 2 does not enforce policy yet; the type exists so Phase 3/6 can raise
-    it without changing call sites.
-    """
+
+class ScanInProgressError(GraphError):
+    """Another scan holds the single-writer scan lock."""
+
+
+class NoApprovedRootsError(GraphError):
+    """No directory passed the approved-root resolution, so nothing was scanned."""
 
 
 __all__ = [
@@ -48,4 +52,6 @@ __all__ = [
     "GraphConflictError",
     "GraphNotFoundError",
     "GraphDeniedError",
+    "ScanInProgressError",
+    "NoApprovedRootsError",
 ]

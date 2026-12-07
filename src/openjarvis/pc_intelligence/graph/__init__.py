@@ -10,6 +10,7 @@ Public surface:
 
 from __future__ import annotations
 
+from .chunking import TextChunk, chunk_text
 from .errors import (
     GraphConflictError,
     GraphCorruptionError,
@@ -18,6 +19,8 @@ from .errors import (
     GraphNotFoundError,
     GraphSchemaError,
     GraphVersionError,
+    NoApprovedRootsError,
+    ScanInProgressError,
 )
 from .models import (
     ACCESS_STATUSES,
@@ -33,6 +36,7 @@ from .models import (
     SearchHit,
     Symbol,
 )
+from .roots import RootSet, resolve_roots
 from .store import GraphStore, default_db_path
 
 __all__ = [
@@ -44,6 +48,8 @@ __all__ = [
     "GraphConflictError",
     "GraphNotFoundError",
     "GraphDeniedError",
+    "ScanInProgressError",
+    "NoApprovedRootsError",
     # models
     "ENTITY_TYPES",
     "RELATION_TYPES",
@@ -57,6 +63,12 @@ __all__ = [
     "Symbol",
     "GraphResult",
     "SearchHit",
+    # chunking
+    "TextChunk",
+    "chunk_text",
+    # roots
+    "RootSet",
+    "resolve_roots",
     # store
     "GraphStore",
     "default_db_path",

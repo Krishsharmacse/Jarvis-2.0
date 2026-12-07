@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 
 
 @dataclass(slots=True)
@@ -79,7 +79,7 @@ class DocumentParsingConfig:
         ".java", ".cpp", ".c", ".h", ".hpp", ".cs",
         ".go", ".rs", ".rb", ".php", ".swift", ".kt",
         ".sql", ".html", ".htm", ".css", ".scss", ".sass",
-        ".env", ".env.example", ".config", ".ini", ".cfg",
+        ".config", ".ini", ".cfg",
         ".toml", ".sh", ".bat", ".ps1", ".dockerfile",
     ])
 
@@ -154,6 +154,88 @@ class IndexingServiceConfig:
 
 
 @dataclass(slots=True)
+class SecurityPolicyConfig:
+    """Configuration for the PC Intelligence policy boundary.
+
+    ``allowed_roots`` is authoritative when set. When it is empty, the policy
+    falls back to ``core.SecurityConfig.allowed_dirs`` and then to
+    ``project_scan_dirs``. An empty result means *deny everything*; there is no
+    home-directory fallback.
+    """
+
+    # Explicit roots approved for PC reads/indexing (empty = derive from config)
+    allowed_roots: List[str] = field(default_factory=list)
+
+    # Deny credential files and sensitive directories outright
+    deny_sensitive: bool = True
+
+    # Refuse paths that resolve outside an approved root
+    deny_symlink_escape: bool = True
+
+    # Follow junctions/symlinks only when the target stays inside a root
+    follow_junctions: bool = False
+
+    # Size ceilings
+    max_read_bytes: int = 33_554_432       # 32 MiB
+    max_index_bytes: int = 8_388_608       # 8 MiB per file
+
+    # Scan budgets
+    max_scan_files: int = 5_000
+    max_scan_seconds: int = 60
+    max_scan_depth: int = 10
+
+    # Behaviour
+    require_approval_for_index: bool = False
+    store_denied_paths: bool = True
+    redact_before_embedding: bool = True
+    scan_injections: bool = True
+    audit_access: bool = True
+
+
+@dataclass(slots=True)
+class RetrievalConfig:
+    """Weights and limits for hybrid retrieval."""
+
+    fts_weight: float = 1.0
+    semantic_weight: float = 1.0
+    graph_weight: float = 0.5
+    freshness_weight: float = 0.1
+    rrf_k: int = 60
+    max_results: int = 50
+    max_context_chars: int = 12_000
+    max_graph_depth: int = 2
+
+    # Semantic backend. "auto" tries Ollama, then sentence-transformers,
+    # then the deterministic hash fallback.
+    semantic_enabled: bool = True
+    embedding_backend: str = "auto"  # auto | ollama | sentence-transformers | hash
+    embedding_model: str = "all-MiniLM-L6-v2"
+    ollama_model: str = "nomic-embed-text"
+    ollama_url: str = "http://127.0.0.1:11434"
+    embedding_dim: int = 384
+    embedding_batch_size: int = 32
+    index_path: str = "~/.openjarvis/pc_vectors.faiss"
+    similarity_threshold: float = 0.2
+
+
+@dataclass(slots=True)
+class LimitsConfig:
+    """Hard resource ceilings enforced by the scanner and retrieval layers."""
+
+    max_concurrent_scans: int = 1
+    max_files_per_batch: int = 200
+    max_file_bytes: int = 33_554_432
+    max_index_file_bytes: int = 8_388_608
+    max_extract_seconds: float = 10.0
+    max_embed_batch: int = 32
+    max_graph_depth: int = 3
+    max_results: int = 50
+    max_context_chars: int = 12_000
+    max_scan_seconds: float = 120.0
+    max_rss_mb: int = 1_500
+
+
+@dataclass(slots=True)
 class PCIntelligenceConfig:
     """Main configuration for PC Intelligence subsystem."""
 
@@ -163,17 +245,22 @@ class PCIntelligenceConfig:
     semantic: SemanticSearchConfig = field(default_factory=SemanticSearchConfig)
     monitoring: SystemMonitoringConfig = field(default_factory=SystemMonitoringConfig)
     indexing: IndexingServiceConfig = field(default_factory=IndexingServiceConfig)
+    security: SecurityPolicyConfig = field(default_factory=SecurityPolicyConfig)
+    retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    limits: LimitsConfig = field(default_factory=LimitsConfig)
 
 
-def load_pc_intelligence_config(config_dict: dict | PCIntelligenceConfig | None = None) -> PCIntelligenceConfig:
-    """Load PC Intelligence configuration from dict, PCIntelligenceConfig, or defaults."""
+def load_pc_intelligence_config(
+    config_dict: dict | PCIntelligenceConfig | None = None,
+) -> PCIntelligenceConfig:
+    """Load PC Intelligence configuration from dict, config, or defaults."""
     if config_dict is None:
         return PCIntelligenceConfig()
-    
+
     # If it's already a PCIntelligenceConfig, return it directly
     if isinstance(config_dict, PCIntelligenceConfig):
         return config_dict
-    
+
     # Otherwise, assume it's a dict
     return PCIntelligenceConfig(
         filesystem=FilesystemSearchConfig(**config_dict.get("filesystem", {})),
@@ -182,4 +269,7 @@ def load_pc_intelligence_config(config_dict: dict | PCIntelligenceConfig | None 
         semantic=SemanticSearchConfig(**config_dict.get("semantic", {})),
         monitoring=SystemMonitoringConfig(**config_dict.get("monitoring", {})),
         indexing=IndexingServiceConfig(**config_dict.get("indexing", {})),
+        security=SecurityPolicyConfig(**config_dict.get("security", {})),
+        retrieval=RetrievalConfig(**config_dict.get("retrieval", {})),
+        limits=LimitsConfig(**config_dict.get("limits", {})),
     )
