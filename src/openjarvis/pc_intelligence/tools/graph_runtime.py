@@ -8,6 +8,7 @@ knowledge graph stays authoritative; FAISS is a derived index.
 
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,10 @@ from openjarvis.pc_intelligence.retrieval.vector_index import (
     get_index,
     release_idle_indexes,
 )
+
+_EMBEDDER_LOCK = threading.Lock()
+_EMBEDDER_CACHE_KEY: tuple | None = None
+_EMBEDDER_CACHE_CHOICE = None
 
 
 def load_config():
@@ -39,6 +44,22 @@ def load_config():
 
 def graph_path(config) -> Path:
     return Path(config.indexing.graph_db_path).expanduser()
+
+
+def _get_embedder_choice(config):
+    global _EMBEDDER_CACHE_KEY, _EMBEDDER_CACHE_CHOICE
+    key = (
+        getattr(config, "embedding_backend", "auto"),
+        getattr(config, "embedding_model", "all-MiniLM-L6-v2"),
+        getattr(config, "ollama_model", "nomic-embed-text"),
+        getattr(config, "ollama_url", "http://127.0.0.1:11434"),
+        getattr(config, "embedding_dim", 384),
+    )
+    with _EMBEDDER_LOCK:
+        if key != _EMBEDDER_CACHE_KEY:
+            _EMBEDDER_CACHE_CHOICE = build_embedder(config)
+            _EMBEDDER_CACHE_KEY = key
+        return _EMBEDDER_CACHE_CHOICE
 
 
 @dataclass
@@ -80,7 +101,7 @@ def graph_runtime(
     warnings: Tuple[str, ...] = ()
     if embeddings and getattr(config.retrieval, "semantic_enabled", True):
         try:
-            choice = build_embedder(config.retrieval)
+            choice = _get_embedder_choice(config.retrieval)
             embedder = choice.embedder
             warnings = choice.warnings
             index = get_index(config.retrieval.index_path)

@@ -145,8 +145,13 @@ class VoiceSession:
             from openjarvis.speech._tts_discovery import get_tts_backend
 
             preferred, _, _ = self.get_voice_preferences()
+            from openjarvis.core.config import load_config
+
+            config = self._config if self._config is not None else load_config()
             self._tts_backend = get_tts_backend(
-                preferred, attempted=self._tts_attempted
+                preferred,
+                attempted=self._tts_attempted,
+                local_only=bool(getattr(config.speech, "local_only", False)),
             )
             return self._tts_backend
 
@@ -165,6 +170,7 @@ class VoiceSession:
             from openjarvis.speech._tts_discovery import voice_preferences
 
             config = self._config if self._config is not None else load_config()
+            self._config = config
             self._voice_prefs = voice_preferences(config)
         return self._voice_prefs
 

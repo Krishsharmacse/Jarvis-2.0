@@ -19,6 +19,7 @@ class _Speech:
     tts_backend: str = "kokoro"
     voice_id: str = "bm_george"
     voice_speed: float = 1.0
+    local_only: bool = False
 
 
 @dataclass
@@ -146,3 +147,22 @@ def test_synthesis_failure_falls_back_without_retrying_or_leaking_voice(monkeypa
         ("kokoro", "bm_george"),
     ]
     assert played == [b"wav", b"wav"]
+
+
+def test_local_only_tts_does_not_try_cloud_fallback(monkeypatch):
+    import openjarvis.speech  # noqa: F401
+    from openjarvis.core.registry import TTSRegistry
+
+    checked = []
+
+    class Backend(_Backend):
+        def health(self):
+            checked.append(self.backend_id)
+            return self.backend_id != "kokoro"
+
+    monkeypatch.setattr(TTSRegistry, "contains", lambda key: True)
+    monkeypatch.setattr(TTSRegistry, "get", lambda key: lambda: Backend(key))
+    session = _session(local_only=True)
+
+    assert session.get_tts_backend() is None
+    assert checked == ["kokoro"]

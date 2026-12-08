@@ -100,7 +100,35 @@ class OllamaEmbedder:
         )
 
     def embed(self, texts: Sequence[str]) -> List[List[float]]:
-        vectors: List[List[float]] = []
+        if not texts:
+            return []
+
+        try:
+            payload = self._request(
+                "/api/embed",
+                {"model": self.model_name, "input": list(texts)},
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (404, 405):
+                raise EmbeddingUnavailable(
+                    f"Ollama embedding failed: {exc}"
+                ) from exc
+            return self._embed_legacy(texts)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise EmbeddingUnavailable(
+                f"Ollama embedding failed: {exc}"
+            ) from exc
+
+        vectors = payload.get("embeddings")
+        if not isinstance(vectors, list) or len(vectors) != len(texts):
+            raise EmbeddingUnavailable(
+                "Ollama returned an unexpected number of embeddings"
+            )
+        return self._normalise_vectors(vectors)
+
+    def _embed_legacy(self, texts: Sequence[str]) -> List[List[float]]:
+        """Use the older single-input endpoint when batch embedding is unsupported."""
+        vectors = []
         for text in texts:
             try:
                 payload = self._request(
@@ -113,10 +141,22 @@ class OllamaEmbedder:
             vector = payload.get("embedding")
             if not vector:
                 raise EmbeddingUnavailable("Ollama returned no embedding")
-            if not self.dim:
-                self.dim = len(vector)
-            vectors.append(normalize_vector(vector))
-        return vectors
+            vectors.append(vector)
+        return self._normalise_vectors(vectors)
+
+    def _normalise_vectors(
+        self, vectors: Sequence[Sequence[float]]
+    ) -> List[List[float]]:
+        dimensions = {len(vector) for vector in vectors if vector}
+        if len(dimensions) != 1 or any(not vector for vector in vectors):
+            raise EmbeddingUnavailable("Ollama returned invalid embedding dimensions")
+        dimension = dimensions.pop()
+        if self.dim and self.dim != dimension:
+            raise EmbeddingUnavailable(
+                f"Ollama embedding dimension {dimension} != expected {self.dim}"
+            )
+        self.dim = dimension
+        return [normalize_vector(vector) for vector in vectors]
 
 
 class SentenceTransformerEmbedder:

@@ -205,6 +205,29 @@ def test_semantic_search_uses_pipeline(workspace) -> None:
     assert result.metadata["count"] >= 1
 
 
+def test_graph_runtime_reuses_configured_embedder(workspace, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    _root, config = workspace
+    calls = []
+    choice = SimpleNamespace(embedder=object(), warnings=())
+
+    def build(retrieval_config):
+        calls.append(retrieval_config)
+        return choice
+
+    monkeypatch.setattr(graph_runtime, "build_embedder", build)
+    monkeypatch.setattr(graph_runtime, "_EMBEDDER_CACHE_KEY", None)
+    monkeypatch.setattr(graph_runtime, "_EMBEDDER_CACHE_CHOICE", None)
+
+    with graph_runtime.graph_runtime() as first:
+        assert first.embedder is choice.embedder
+    with graph_runtime.graph_runtime() as second:
+        assert second.embedder is choice.embedder
+
+    assert len(calls) == 1
+
+
 def test_index_stats_report_graph(workspace) -> None:
     from openjarvis.pc_intelligence.tools.semantic import GetIndexStatsTool
 

@@ -1627,6 +1627,7 @@ class SpeechConfig:
     """Speech-to-text settings."""
 
     backend: str = "auto"  # "auto", "faster-whisper", "openai", "deepgram"
+    local_only: bool = False  # Prevent hosted speech-provider fallbacks.
     model: str = "base"  # Whisper model size: tiny, base, small, medium, large-v3
     language: str = ""  # Empty = auto-detect
     device: str = "auto"  # "auto", "cpu", "cuda"

@@ -143,7 +143,26 @@ OPENJARVIS_MODEL=qwen3.5:9b jarvis ask "Hello"
 
 ## Voice mode
 
-Run `jarvis chat --voice` to type a message or press Enter to record speech.
+Install the local speech dependencies and enable voice mode:
+
+```bash
+uv sync --extra speech --extra voice
+jarvis chat --voice
+```
+
+In voice mode, type a message or press Enter to record speech. The local
+Faster-Whisper and Kokoro models are downloaded on first use and then cached.
+To prevent any cloud speech fallback, add this to `~/.openjarvis/config.toml`:
+
+```toml
+[speech]
+backend = "faster-whisper"
+tts_backend = "kokoro"
+local_only = true
+device = "cpu"
+compute_type = "int8"
+```
+
 In an interactive terminal, speech models warm up in the background. Only
 local TTS backends receive warm-up syntheses.
 
@@ -151,6 +170,15 @@ Replies play sentence by sentence, with at most one additional chunk prefetched.
 Ctrl+C interrupts playback and discards queued speech. A backend request already
 in progress may finish after the interrupt; the session waits for it before
 starting another synthesis request.
+
+## Opening apps and desktop items
+
+The assistant can open common apps and other Windows apps by their exact Start
+Menu name, approved files/folders, and HTTP(S) websites. Add
+`open_app,open_path,open_website` to the existing comma-separated
+`[tools].enabled` list in `~/.openjarvis/config.toml` to enable these tools.
+Each action asks for confirmation. Executable files and shortcuts are not
+opened through `open_path`.
 
 ## Troubleshooting
 

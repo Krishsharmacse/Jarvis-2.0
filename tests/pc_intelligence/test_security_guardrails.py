@@ -237,6 +237,7 @@ def test_confirm_callback_yes_flag(monkeypatch) -> None:
 
 def test_every_pc_tool_enforces_policy() -> None:
     from openjarvis.pc_intelligence.tools import (
+        apps,
         document,
         filesystem,
         monitoring,
@@ -245,7 +246,7 @@ def test_every_pc_tool_enforces_policy() -> None:
     )
     from openjarvis.tools._stubs import BaseTool
 
-    modules = [document, filesystem, monitoring, project, semantic]
+    modules = [apps, document, filesystem, monitoring, project, semantic]
     checked = 0
     for module in modules:
         for _name, obj in inspect.getmembers(module, inspect.isclass):
@@ -257,7 +258,7 @@ def test_every_pc_tool_enforces_policy() -> None:
             assert issubclass(obj, PolicyEnforcingTool), (
                 f"{obj.__name__} does not enforce the PC policy"
             )
-    assert checked == 32
+    assert checked == 35
 
 
 def test_build_policy_reads_main_config(monkeypatch, tmp_path) -> None:

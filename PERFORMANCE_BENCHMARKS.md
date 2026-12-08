@@ -82,7 +82,9 @@ single stable number. Treat it as an order-of-magnitude figure.
 
 - **Real embedding models.** The benchmarks use the hash embedder. Ollama
   (`nomic-embed-text`) and sentence-transformers are slower; their cost is
-  dominated by model inference, not by the graph.
+  dominated by model inference, not by the graph. Ollama indexing sends each
+  configured embedding batch in one request; older servers fall back to the
+  single-input endpoint.
 - **LLM response latency.** `qwen3.5:4b` on this CPU takes roughly 2–13 minutes
   per response. That is a model/engine property, not an index property.
 - **FAISS search at scale.** The index is exact (`IndexFlatIP`); latency grows

@@ -42,6 +42,9 @@ from openjarvis.pc_intelligence.tools import (
     InspectGitRepositoryTool,
     InspectProjectTool,
     ListDirectoryTool,
+    OpenAppTool,
+    OpenPathTool,
+    OpenWebsiteTool,
     ReadDocumentTool,
     RebuildIndexTool,
     SearchDocumentsTool,
@@ -94,4 +97,7 @@ __all__ = [
     "GetNetworkStatusTool",
     "GetBatteryStatusTool",
     "GetSystemHealthTool",
+    "OpenAppTool",
+    "OpenPathTool",
+    "OpenWebsiteTool",
 ]

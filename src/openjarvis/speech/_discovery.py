@@ -56,14 +56,18 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
     """Resolve the speech backend from config.
 
     If ``config.speech.backend`` is ``"auto"``, tries backends in
-    priority order and returns the first healthy one.
+    priority order and returns the first healthy one. ``local_only`` prevents
+    fallback to hosted speech providers.
     """
     # Trigger registration of built-in backends
     import openjarvis.speech  # noqa: F401
 
     backend_key = config.speech.backend
+    local_only = bool(getattr(config.speech, "local_only", False))
 
     if backend_key != "auto":
+        if local_only and backend_key != "faster-whisper":
+            return None
         backend = _create_backend(backend_key, config)
         if backend is None:
             return None
@@ -73,7 +77,8 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
             return None
 
     # Auto-discovery: try each in priority order
-    for key in DISCOVERY_ORDER:
+    candidates = ("faster-whisper",) if local_only else DISCOVERY_ORDER
+    for key in candidates:
         backend = _create_backend(key, config)
         if backend is None:
             continue

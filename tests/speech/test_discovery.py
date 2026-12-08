@@ -102,3 +102,34 @@ def test_explicit_unhealthy_backend_is_unavailable() -> None:
         return_value=backend,
     ):
         assert get_speech_backend(config) is None
+
+
+def test_local_only_auto_never_falls_back_to_cloud() -> None:
+    from openjarvis.speech._discovery import get_speech_backend
+
+    config = JarvisConfig()
+    config.speech.backend = "auto"
+    config.speech.local_only = True
+    local_backend = MagicMock(backend_id="faster-whisper")
+    local_backend.health.return_value = False
+
+    with patch(
+        "openjarvis.speech._discovery._create_backend",
+        return_value=local_backend,
+    ) as create:
+        assert get_speech_backend(config) is None
+
+    create.assert_called_once_with("faster-whisper", config)
+
+
+def test_local_only_rejects_explicit_cloud_stt() -> None:
+    from openjarvis.speech._discovery import get_speech_backend
+
+    config = JarvisConfig()
+    config.speech.backend = "openai"
+    config.speech.local_only = True
+
+    with patch("openjarvis.speech._discovery._create_backend") as create:
+        assert get_speech_backend(config) is None
+
+    create.assert_not_called()

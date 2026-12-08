@@ -1091,6 +1091,8 @@ async def _resolve_tts_backend(request: Request):
                 config = load_config()
 
             preferred, _, _ = voice_preferences(config)
+            if bool(getattr(config.speech, "local_only", False)):
+                return get_tts_backend(preferred, local_only=True)
             return get_tts_backend(preferred)
 
         task = asyncio.create_task(asyncio.to_thread(discover))

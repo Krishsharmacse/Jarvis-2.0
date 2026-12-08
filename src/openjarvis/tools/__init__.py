@@ -56,6 +56,7 @@ _BUILTIN_TOOL_MODULES = (
     "openjarvis.pc_intelligence.tools.document",
     "openjarvis.pc_intelligence.tools.semantic",
     "openjarvis.pc_intelligence.tools.monitoring",
+    "openjarvis.pc_intelligence.tools.apps",
 )
 
 for _name in _BUILTIN_TOOL_MODULES:

@@ -322,9 +322,10 @@ _PC_MONITORING_TOOLS = frozenset({
     "get_running_processes", "get_network_status", "get_battery_status",
     "get_system_health",
 })
+_PC_DESKTOP_TOOLS = frozenset({"open_app", "open_path", "open_website"})
 _PC_INTELLIGENCE_TOOLS = (
     _PC_FILESYSTEM_TOOLS | _PC_PROJECT_TOOLS | _PC_DOCUMENT_TOOLS |
-    _PC_SEMANTIC_TOOLS | _PC_MONITORING_TOOLS
+    _PC_SEMANTIC_TOOLS | _PC_MONITORING_TOOLS | _PC_DESKTOP_TOOLS
 )
 
 
@@ -389,11 +390,14 @@ def _build_tools(
         elif name in _PC_INTELLIGENCE_TOOLS:
             # PC Intelligence tools - create tool and inject config
             try:
-                from openjarvis.pc_intelligence.config import load_pc_intelligence_config
+                from openjarvis.pc_intelligence.config import (
+                    load_pc_intelligence_config,
+                )
+
                 pc_config = load_pc_intelligence_config(
                     getattr(config, 'pc_intelligence', None)
                 )
-                
+
                 tool = tool_cls()
                 if name in _PC_FILESYSTEM_TOOLS:
                     tool._config = pc_config.filesystem

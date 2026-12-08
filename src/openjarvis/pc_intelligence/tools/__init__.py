@@ -1,50 +1,51 @@
 """PC Intelligence tools package."""
 
-from openjarvis.pc_intelligence.tools.filesystem import (
-    FindFileTool,
-    FindFolderTool,
-    SearchFilesTool,
-    ListDirectoryTool,
-    GetFileMetadataTool,
-    GetRecentFilesTool,
-    FindLargeFilesTool,
-    FindDuplicateFilesTool,
-    GetDirectoryTreeTool,
+from openjarvis.pc_intelligence.tools.apps import (
+    OpenAppTool,
+    OpenPathTool,
+    OpenWebsiteTool,
 )
-
-from openjarvis.pc_intelligence.tools.project import (
-    DetectProjectsTool,
-    InspectProjectTool,
-    AnalyzeDependenciesTool,
-    IdentifyEntryPointsTool,
-    InspectGitRepositoryTool,
-    GenerateProjectSummaryTool,
-    ExplainProjectArchitectureTool,
-)
-
 from openjarvis.pc_intelligence.tools.document import (
+    AnalyzeLogFileTool,
     ReadDocumentTool,
     SearchDocumentsTool,
     SummarizeDocumentTool,
-    AnalyzeLogFileTool,
 )
-
-from openjarvis.pc_intelligence.tools.semantic import (
-    SemanticSearchTool,
-    IndexDirectoryTool,
-    GetIndexStatsTool,
-    RebuildIndexTool,
+from openjarvis.pc_intelligence.tools.filesystem import (
+    FindDuplicateFilesTool,
+    FindFileTool,
+    FindFolderTool,
+    FindLargeFilesTool,
+    GetDirectoryTreeTool,
+    GetFileMetadataTool,
+    GetRecentFilesTool,
+    ListDirectoryTool,
+    SearchFilesTool,
 )
-
 from openjarvis.pc_intelligence.tools.monitoring import (
-    GetSystemInfoTool,
-    GetCpuUsageTool,
-    GetMemoryUsageTool,
-    GetDiskUsageTool,
-    GetRunningProcessesTool,
-    GetNetworkStatusTool,
     GetBatteryStatusTool,
+    GetCpuUsageTool,
+    GetDiskUsageTool,
+    GetMemoryUsageTool,
+    GetNetworkStatusTool,
+    GetRunningProcessesTool,
     GetSystemHealthTool,
+    GetSystemInfoTool,
+)
+from openjarvis.pc_intelligence.tools.project import (
+    AnalyzeDependenciesTool,
+    DetectProjectsTool,
+    ExplainProjectArchitectureTool,
+    GenerateProjectSummaryTool,
+    IdentifyEntryPointsTool,
+    InspectGitRepositoryTool,
+    InspectProjectTool,
+)
+from openjarvis.pc_intelligence.tools.semantic import (
+    GetIndexStatsTool,
+    IndexDirectoryTool,
+    RebuildIndexTool,
+    SemanticSearchTool,
 )
 
 __all__ = [
@@ -85,4 +86,7 @@ __all__ = [
     "GetNetworkStatusTool",
     "GetBatteryStatusTool",
     "GetSystemHealthTool",
+    "OpenAppTool",
+    "OpenPathTool",
+    "OpenWebsiteTool",
 ]

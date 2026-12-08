@@ -179,7 +179,7 @@ def _tts_app(backend, *, config=None):
     return TestClient(app)
 
 
-def _unresolved_tts_app():
+def _unresolved_tts_app(*, local_only=False):
     from fastapi import FastAPI
 
     from openjarvis.server.api_routes import speech_router
@@ -188,7 +188,10 @@ def _unresolved_tts_app():
     app.include_router(speech_router)
     app.state.config = SimpleNamespace(
         speech=SimpleNamespace(
-            tts_backend="kokoro", voice_id="bm_george", voice_speed=1.0
+            tts_backend="kokoro",
+            voice_id="bm_george",
+            voice_speed=1.0,
+            local_only=local_only,
         )
     )
     return app
@@ -308,6 +311,19 @@ def test_tts_health_retries_after_unavailable(mock_tts_backend):
         assert client.get("/v1/speech/tts/health").json()["available"] is True
 
     assert discover.call_count == 2
+
+
+def test_local_only_tts_health_disables_cloud_fallback():
+    client = TestClient(_unresolved_tts_app(local_only=True))
+
+    with patch(
+        "openjarvis.speech._tts_discovery.get_tts_backend",
+        return_value=None,
+    ) as discover:
+        response = client.get("/v1/speech/tts/health")
+
+    assert response.json()["available"] is False
+    discover.assert_called_once_with("kokoro", local_only=True)
 
 
 @pytest.mark.asyncio

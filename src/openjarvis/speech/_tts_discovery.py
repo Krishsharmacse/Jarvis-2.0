@@ -38,11 +38,13 @@ def get_tts_backend(
     preferred: str = "",
     *,
     attempted: Optional[set[str]] = None,
+    local_only: bool = False,
 ) -> Optional[Any]:
     """Return the first healthy TTS backend, preferring *preferred*.
 
     ``attempted`` lets a caller carry state across calls so a backend that
     already failed is not retried; it is mutated in place.
+    ``local_only`` disables hosted TTS fallbacks.
     """
     # Import triggers built-in backend registration only when voice output is
     # actually requested.
@@ -51,7 +53,12 @@ def get_tts_backend(
 
     seen = attempted if attempted is not None else set()
 
-    for key in dict.fromkeys((preferred, *TTS_BACKEND_ORDER)):
+    order = (
+        ("kokoro",)
+        if local_only
+        else tuple(dict.fromkeys((preferred, *TTS_BACKEND_ORDER)))
+    )
+    for key in order:
         if not key or key in seen:
             continue
         seen.add(key)
