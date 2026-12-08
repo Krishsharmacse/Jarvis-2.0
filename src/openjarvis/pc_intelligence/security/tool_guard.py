@@ -68,12 +68,29 @@ _POLICY_LOCK = threading.RLock()
 
 
 def build_policy() -> PCPolicy:
-    """Build a fail-closed policy from configuration. Never raises."""
+    """Build a fail-closed policy from configuration. Never raises.
+
+    Reads the main application config (``~/.openjarvis/config.toml``) so the
+    user's ``[pc_intelligence.security]`` and ``[security].allowed_dirs``
+    settings are actually honoured. Falls back to PC defaults, then to an
+    empty (deny-all) policy.
+    """
     try:
         from ..config import load_pc_intelligence_config
 
-        pc_config = load_pc_intelligence_config()
-        return PCPolicy.from_config(pc_config)
+        main = None
+        try:
+            from openjarvis.core.config import load_config as _load_main
+
+            main = _load_main()
+        except Exception:  # noqa: BLE001 - fall back to PC defaults
+            main = None
+
+        pc_config = getattr(main, "pc_intelligence", None) if main else None
+        if pc_config is None:
+            pc_config = load_pc_intelligence_config()
+        security_config = getattr(main, "security", None) if main else None
+        return PCPolicy.from_config(pc_config, security_config=security_config)
     except Exception as exc:  # noqa: BLE001 - no roots means deny everything
         logger.warning("PC policy could not be built (%s); denying all", exc)
         return PCPolicy([])

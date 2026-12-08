@@ -258,3 +258,28 @@ def test_every_pc_tool_enforces_policy() -> None:
                 f"{obj.__name__} does not enforce the PC policy"
             )
     assert checked == 32
+
+
+def test_build_policy_reads_main_config(monkeypatch, tmp_path) -> None:
+    """The process policy must come from the user's config, not defaults."""
+    from types import SimpleNamespace
+
+    from openjarvis.core import config as core_config
+    from openjarvis.pc_intelligence.config import PCIntelligenceConfig
+
+    approved = tmp_path / "approved"
+    approved.mkdir()
+
+    pc_config = PCIntelligenceConfig()
+    pc_config.security.allowed_roots = [str(approved)]
+    main = SimpleNamespace(
+        pc_intelligence=pc_config,
+        security=SimpleNamespace(allowed_dirs=[]),
+    )
+    monkeypatch.setattr(core_config, "load_config", lambda *a, **k: main)
+
+    built = tool_guard.build_policy()
+    roots = [root.lower() for root in built.allowed_roots]
+    assert any(str(approved).lower() in root for root in roots)
+    assert built.authorize(Operation.READ, approved / "notes.txt").allowed is True
+
